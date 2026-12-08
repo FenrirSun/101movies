@@ -14,7 +14,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "lint:functions": "tsc -p tsconfig.functions.json --noEmit"
+    "lint:functions": "tsc -p tsconfig.functions.json --noEmit",
+    "check:vod": "node scripts/check-vod-sources.mjs"
   },
   "dependencies": {
     "@cf-wasm/resvg": "^0.4.0",

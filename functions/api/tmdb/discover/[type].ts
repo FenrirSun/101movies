@@ -4,7 +4,7 @@ import {
   isValidGenreParam,
   resolveTmdbGenre,
 } from "../../../_shared/tmdb";
-import { configureVodSitesFromEnv } from "../../../_shared/tvboxService";
+import { loadVodSitesWithKv } from "../../../_shared/tvboxService";
 
 export const onRequestGet: PagesFunction = async (context) => {
   const typeParam = String(context.params.type || "");
@@ -26,7 +26,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       { status: 400, headers: { "Cache-Control": "no-store" } }
     );
   }
-  configureVodSitesFromEnv(context.env as Record<string, any>);
+  await loadVodSitesWithKv(context.env as Record<string, any>);
   const apiKey = getTmdbKey(context.env);
 
   const yearParam =

@@ -5,7 +5,7 @@ import {
   isValidGenreParam,
   resolveTmdbGenre,
 } from "../../../_shared/tmdb";
-import { configureVodSitesFromEnv } from "../../../_shared/tvboxService";
+import { loadVodSitesWithKv } from "../../../_shared/tvboxService";
 
 export const onRequestGet: PagesFunction = async (context) => {
   const url = new URL(context.request.url);
@@ -17,7 +17,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     );
   }
   const genreLower = genre.toLowerCase();
-  configureVodSitesFromEnv(context.env as Record<string, any>);
+  await loadVodSitesWithKv(context.env as Record<string, any>);
   const catalogDb = (context.env as any)?.CATALOG_DB;
   const apiKey = getTmdbKey(context.env);
 

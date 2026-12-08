@@ -88,6 +88,37 @@ export function setConfiguredVodSites(sites: VodSite[]): void {
   configuredFastProbeSites = fastProbes;
 }
 
+export function configureVodSitesFromRaw(raw: string): boolean {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed) {
+    return false;
+  }
+
+  if (trimmed === configuredVodSitesRaw) {
+    return configuredVodSites.length > 0;
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const prevRaw = configuredVodSitesRaw;
+      setConfiguredVodSites(parsed as VodSite[]);
+      if (configuredVodSites.length > 0) {
+        configuredVodSitesRaw = trimmed;
+        if (prevRaw !== null && prevRaw !== trimmed) {
+          resolvedStreamsCache.clear();
+          availabilityCache.clear();
+        }
+        return true;
+      }
+    }
+  } catch {
+    // Ignore malformed VOD JSON configuration
+  }
+
+  return false;
+}
+
 export function configureVodSitesFromEnv(env?: Record<string, any>): VodSite[] {
   const raw =
     typeof env?.VOD_SITES_JSON === "string"

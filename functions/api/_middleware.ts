@@ -7,7 +7,7 @@ import {
   isOgApiPath,
   isVodProxyApiPath,
 } from "../_shared/apiGuard";
-import { configureVodSitesFromEnv } from "../_shared/tvboxService";
+import { loadVodSitesWithKv } from "../_shared/tvboxService";
 import {
   canFallbackToVodProxySignature,
   getVodProxySigningSecret,
@@ -156,7 +156,7 @@ export const onRequest: PagesFunction = async (context) => {
     }
   }
 
-  configureVodSitesFromEnv(context.env as Record<string, any>);
+  await loadVodSitesWithKv(context.env as Record<string, any>);
 
   if (context.request.method === "OPTIONS") {
     const optHeaders = new Headers({

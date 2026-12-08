@@ -1,6 +1,8 @@
 import {
   availabilityCache,
   computeTitleMatchScore,
+  configureVodSitesFromEnv,
+  configureVodSitesFromRaw,
   evaluateRegionMatch,
   evaluateYearMatch,
   generateZhTitleVariants,
@@ -19,6 +21,7 @@ import {
   type CatalogResolveHooks,
   type PreparedTargetTitle,
 } from "../../src/server/tvboxService.js";
+import type { VodSite } from "../../src/types.js";
 import {
   fetchSiteBatchesByIds,
   isCatalogReady,
@@ -31,6 +34,76 @@ import {
 // Re-export everything from the original tvboxService
 export * from "../../src/server/tvboxService.js";
 export type { CatalogDbLike } from "./vodCatalog.js";
+
+interface KvNamespaceLike {
+  get(key: string, type?: "text"): Promise<string | null>;
+}
+
+const KV_VOD_SITES_DEFAULT_KEY = "vod_sites_json";
+const KV_VOD_SITES_TTL_MS = 5 * 60 * 1000;
+const KV_VOD_SITES_RETRY_MS = 30 * 1000;
+
+let kvCacheExpiresAt = 0;
+let kvLoadedSuccessfully = false;
+let inflightKvLoad: Promise<VodSite[]> | null = null;
+
+/**
+ * 优先从 Cloudflare KV（绑定名 VOD_SITES_KV）热加载视频源配置，带 5 分钟内存缓存；
+ * 若未绑定 KV 或 KV 为空/读取异常，自动回退到 VOD_SITES_JSON 环境变量。
+ */
+export async function loadVodSitesWithKv(
+  env?: Record<string, any>
+): Promise<VodSite[]> {
+  const kv = env?.VOD_SITES_KV as KvNamespaceLike | undefined;
+  if (!kv || typeof kv.get !== "function") {
+    return configureVodSitesFromEnv(env);
+  }
+
+  const now = Date.now();
+  if (now < kvCacheExpiresAt) {
+    if (kvLoadedSuccessfully) {
+      return getAllVodSites();
+    }
+    return configureVodSitesFromEnv(env);
+  }
+
+  if (inflightKvLoad) {
+    return inflightKvLoad;
+  }
+
+  const kvKey =
+    typeof env?.VOD_SITES_KV_KEY === "string" && env.VOD_SITES_KV_KEY.trim()
+      ? env.VOD_SITES_KV_KEY.trim()
+      : KV_VOD_SITES_DEFAULT_KEY;
+
+  inflightKvLoad = (async () => {
+    try {
+      const raw = await kv.get(kvKey, "text");
+      if (raw && configureVodSitesFromRaw(raw)) {
+        kvLoadedSuccessfully = true;
+        kvCacheExpiresAt = Date.now() + KV_VOD_SITES_TTL_MS;
+        return getAllVodSites();
+      }
+      // KV 为空或格式非法时，保留旧的有效 KV 配置或回退到环境变量
+      kvCacheExpiresAt = Date.now() + KV_VOD_SITES_RETRY_MS;
+      if (kvLoadedSuccessfully && getAllVodSites().length > 0) {
+        return getAllVodSites();
+      }
+      kvLoadedSuccessfully = false;
+      return configureVodSitesFromEnv(env);
+    } catch {
+      kvCacheExpiresAt = Date.now() + KV_VOD_SITES_RETRY_MS;
+      if (kvLoadedSuccessfully && getAllVodSites().length > 0) {
+        return getAllVodSites();
+      }
+      return configureVodSitesFromEnv(env);
+    } finally {
+      inflightKvLoad = null;
+    }
+  })();
+
+  return inflightKvLoad;
+}
 
 function consumeBudget(tracker: { used: number; max: number }): boolean {
   if (tracker.used >= tracker.max) return false;

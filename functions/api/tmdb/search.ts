@@ -3,12 +3,12 @@ import {
   getTmdbKey,
   searchTmdbWithVodAvailability,
 } from "../../_shared/tmdbSearch";
-import { configureVodSitesFromEnv } from "../../_shared/tvboxService";
+import { loadVodSitesWithKv } from "../../_shared/tvboxService";
 
 export { computeSearchRelevance };
 
 export const onRequestGet: PagesFunction = async (context) => {
-  configureVodSitesFromEnv(context.env as Record<string, any>);
+  await loadVodSitesWithKv(context.env as Record<string, any>);
   const url = new URL(context.request.url);
   const query = url.searchParams.get("q")?.trim() || "";
   if (query.length > 80) {

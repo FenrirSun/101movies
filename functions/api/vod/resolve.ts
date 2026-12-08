@@ -1,6 +1,6 @@
 import { getTmdbKey } from "../../_shared/tmdb";
 import {
-  configureVodSitesFromEnv,
+  loadVodSitesWithKv,
   resolveStreamsForMedia,
 } from "../../_shared/tvboxService";
 
@@ -29,7 +29,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         .filter(Boolean)
     : [];
 
-  configureVodSitesFromEnv(context.env as Record<string, any>);
+  await loadVodSitesWithKv(context.env as Record<string, any>);
   const apiKey = getTmdbKey(context.env);
 
   try {

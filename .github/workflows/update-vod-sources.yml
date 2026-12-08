@@ -1,0 +1,54 @@
+name: Update VOD Sources (KV)
+
+on:
+  schedule:
+    # 每 6 小时自动巡检一次并热更新到 Cloudflare KV
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "仅检测并输出报告，不写入 Cloudflare KV"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-vod-sources
+  cancel-in-progress: false
+
+jobs:
+  check-and-sync-kv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+
+      - name: Probe VOD sources and sync to Cloudflare KV
+        env:
+          # 在 GitHub Repository Secrets 中配置以下变量（任选 CANDIDATE_FEED_URL 或 CANDIDATE_VOD_JSON）
+          CANDIDATE_FEED_URL: ${{ secrets.CANDIDATE_FEED_URL }}
+          CANDIDATE_VOD_JSON: ${{ secrets.CANDIDATE_VOD_JSON }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          VOD_SITES_KV_KEY: ${{ vars.VOD_SITES_KV_KEY || 'vod_sites_json' }}
+          MAX_SITES: ${{ vars.VOD_MAX_SITES || '10' }}
+          FAST_PROBE_COUNT: ${{ vars.VOD_FAST_PROBE_COUNT || '2' }}
+          MIN_SITES: ${{ vars.VOD_MIN_SITES || '1' }}
+          PROBE_TIMEOUT_MS: ${{ vars.VOD_PROBE_TIMEOUT_MS || '5000' }}
+          MAX_LATENCY_MS: ${{ vars.VOD_MAX_LATENCY_MS || '4500' }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            node scripts/check-vod-sources.mjs --dry-run
+          else
+            node scripts/check-vod-sources.mjs
+          fi
