@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>101Movies Cloudflare Pages 部署与使用指南</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --bg-card: #121826;
+      --bg-code: #0d1320;
+      --border: #232d42;
+      --text: #e6edf7;
+      --text-muted: #93a3bd;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+      --red: #f87171;
+      --radius: 12px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+      background: radial-gradient(circle at top right, #13203a 0%, var(--bg) 42%);
+      color: var(--text);
+      line-height: 1.7;
+      min-height: 100vh;
+    }
+
+    .layout {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 20px 72px;
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+
+    /* Sidebar TOC */
+    .sidebar {
+      position: sticky;
+      top: 24px;
+      background: rgba(18, 24, 38, 0.88);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .sidebar-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin: 0 0 12px;
+    }
+
+    .toc {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .toc a {
+      display: block;
+      padding: 7px 10px;
+      border-radius: 8px;
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 14px;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .toc a:hover,
+    .toc a.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .progress-box {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .progress-bar {
+      margin-top: 8px;
+      height: 7px;
+      background: #1d2638;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--green));
+      transition: width 0.25s ease;
+    }
+
+    .reset-btn {
+      margin-top: 10px;
+      width: 100%;
+      padding: 6px 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .reset-btn:hover {
+      color: var(--text);
+      border-color: var(--accent);
+    }
+
+    /* Main Content */
+    .main {
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      min-width: 0;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(52, 211, 153, 0.08)),
+        var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 30px;
+      box-shadow: var(--shadow);
+    }
+
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    .badge.green {
+      background: var(--green-soft);
+      color: var(--green);
+      border-color: rgba(52, 211, 153, 0.25);
+    }
+
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.3;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 15px;
+    }
+
+    .arch-flow {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .arch-node {
+      padding: 6px 12px;
+      background: rgba(11, 15, 23, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+    }
+
+    .arch-arrow {
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px 26px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .step-num {
+      flex-shrink: 0;
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 15px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .card h2 {
+      margin: 0;
+      font-size: 20px;
+    }
+
+    .card h3 {
+      margin: 20px 0 10px;
+      font-size: 16px;
+      color: #f3f7ff;
+    }
+
+    p {
+      margin: 8px 0 12px;
+    }
+
+    ul, ol {
+      margin: 8px 0 14px;
+      padding-left: 22px;
+    }
+
+    li {
+      margin: 6px 0;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      background: rgba(56, 189, 248, 0.1);
+      color: #bae6fd;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    .code-wrap {
+      position: relative;
+      margin: 12px 0 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg-code);
+    }
+
+    .code-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 12px;
+      background: #161f31;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .copy-btn {
+      padding: 4px 10px;
+      font-size: 12px;
+      color: var(--text);
+      background: #22304a;
+      border: 1px solid #324466;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .copy-btn:hover {
+      background: #2d4063;
+    }
+
+    .copy-btn.copied {
+      background: rgba(52, 211, 153, 0.2);
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #dbeafe;
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      color: inherit;
+      font-size: inherit;
+    }
+
+    /* Alerts */
+    .callout {
+      margin: 14px 0;
+      padding: 13px 16px;
+      border-radius: 10px;
+      border-left: 4px solid var(--accent);
+      background: var(--accent-soft);
+      font-size: 14px;
+    }
+
+    .callout.warn {
+      border-left-color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .callout.tip {
+      border-left-color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .callout strong {
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    /* Interactive Checklist */
+    .checklist {
+      list-style: none;
+      padding: 0;
+      margin: 12px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .checklist li {
+      margin: 0;
+    }
+
+    .check-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(11, 15, 23, 0.45);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .check-item:hover {
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    .check-item input {
+      margin-top: 4px;
+      width: 16px;
+      height: 16px;
+      accent-color: var(--green);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .check-item.done {
+      border-color: rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.06);
+    }
+
+    .check-item.done .check-text {
+      color: var(--text-muted);
+      text-decoration: line-through;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 12px 0 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: #172033;
+      color: #cbd5e1;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .tag-req {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(248, 113, 113, 0.18);
+      color: var(--red);
+    }
+
+    .tag-opt {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(147, 163, 189, 0.16);
+      color: var(--text-muted);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 12px 0;
+    }
+
+    .mini-card {
+      padding: 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(11, 15, 23, 0.45);
+    }
+
+    .mini-card h4 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+
+    .mini-card p, .mini-card li {
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+
+    .footer {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
+      padding-top: 8px;
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      .sidebar {
+        position: static;
+      }
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-title">部署目录</div>
+      <ul class="toc">
+        <li><a href="#prep">0. 准备清单</a></li>
+        <li><a href="#step1">1. 创建 Cloudflare 存储与 Token</a></li>
+        <li><a href="#step2">2. 修改 wrangler.toml 并推送 GitHub</a></li>
+        <li><a href="#step3">3. Cloudflare Pages 部署与 TMDB Key</a></li>
+        <li><a href="#step4">4. GitHub 定时巡检与 KV 热更新</a></li>
+        <li><a href="#step5">5. 多设备观看与 4 位码同步</a></li>
+        <li><a href="#maintain">6. 日常维护与排错速查</a></li>
+      </ul>
+      <div class="progress-box">
+        <div>部署进度：<strong id="progress-text">0 / 12</strong></div>
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <button type="button" class="reset-btn" id="reset-progress">重置勾选进度</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section class="hero">
+        <div class="hero-badges">
+          <span class="badge">Cloudflare Pages</span>
+          <span class="badge green">KV 视频源热更新</span>
+          <span class="badge green">D1 跨设备同步</span>
+          <span class="badge">GitHub Actions 定时巡检</span>
+        </div>
+        <h1>101Movies 独立部署与使用指南</h1>
+        <p>
+          面向当前工程（<code>D:\projects\101movies</code>）的完整部署手册：覆盖 Cloudflare Pages 建站、TMDB 元数据配置、D1 观看记录跨端同步，以及 GitHub Actions 定时校验并热更新视频源至 Cloudflare KV 的全流程。
+        </p>
+        <div class="arch-flow">
+          <span class="arch-node">GitHub Actions (每 6h 巡检)</span>
+          <span class="arch-arrow">→</span>
+          <span class="arch-node">Cloudflare KV (视频源热配置)</span>
+          <span class="arch-arrow">→</span>
+          <span class="arch-node">Cloudflare Pages + Functions</span>
+          <span class="arch-arrow">⇄</span>
+          <span class="arch-node">TMDB API + D1 (4 位码同步)</span>
+        </div>
+      </section>
+
+      <!-- 0. 准备清单 -->
+      <section class="card" id="prep">
+        <div class="card-header">
+          <span class="step-num">0</span>
+          <h2>部署前准备清单</h2>
+        </div>
+        <ul class="checklist">
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="prep-accounts" />
+              <span class="check-text">拥有免费的 <strong>GitHub 账号</strong> 与 <strong>Cloudflare 账号</strong>。</span>
+            </label>
+          </li>
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="prep-tmdb" />
+              <span class="check-text">
+                前往 <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">TMDB API 设置页</a> 申请免费的 <strong>v3 API Key</strong>（32 位左右短字符串）。
+              </span>
+            </label>
+          </li>
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="prep-feed" />
+              <span class="check-text">准备好你的候选视频源远程 JSON 地址（<code>CANDIDATE_FEED_URL</code>）或 JSON 列表文本。</span>
+            </label>
+          </li>
+        </ul>
+        <div class="callout warn">
+          <strong>⚠️ TMDB Key 别复制错</strong>
+          TMDB 后台会同时给出 <code>API Key</code>（约 32 位短字符）和 <code>API Read Access Token</code>（以 <code>eyJ...</code> 开头的超长字符串）。本项目使用 v3 接口，<strong>只需复制 32 位短的 <code>API Key</code></strong>。
+        </div>
+      </section>
+
+      <!-- 1. Cloudflare 基础资源 -->
+      <section class="card" id="step1">
+        <div class="card-header">
+          <span class="step-num">1</span>
+          <h2>在 Cloudflare 创建 D1 同步库、KV 与 API Token</h2>
+        </div>
+
+        <h3>1.1 创建 D1 数据库（用于跨设备同步观看历史与收藏）</h3>
+        <ol>
+          <li>登录 Cloudflare Dashboard → 左侧 <strong>Storage &amp; Databases → D1 SQL Database → Create</strong>，名称填 <code>101movies-sync</code>，创建后记下 <strong>Database ID</strong>。</li>
+          <li>点进该数据库 → 切换到 <strong>Console</strong> 标签页，执行以下建表 SQL：</li>
+        </ol>
+        <div class="code-wrap">
+          <div class="code-bar">
+            <span>SQL · D1 同步表结构（sync_groups &amp; sync_codes）</span>
+            <button type="button" class="copy-btn">复制</button>
+          </div>
+          <pre><code>CREATE TABLE IF NOT EXISTS sync_groups (
+  group_id TEXT PRIMARY KEY,
+  history_json TEXT NOT NULL,
+  saved_json TEXT NOT NULL,
+  paired INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_codes (
+  code TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_codes_group_expires ON sync_codes (group_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_sync_codes_expires ON sync_codes (expires_at);</code></pre>
+        </div>
+
+        <h3>1.2 创建 KV 命名空间（用于视频源热更新）</h3>
+        <ol>
+          <li>左侧 <strong>Storage &amp; Databases → KV → Create a namespace</strong>，名称填 <code>101movies-vod</code>。</li>
+          <li>记下生成的 <strong>Namespace ID</strong>，同时记下你的 <strong>Account ID</strong>（可在 Cloudflare 控制台地址栏 <code>dash.cloudflare.com/&lt;Account ID&gt;/...</code> 中看到）。</li>
+        </ol>
+
+        <h3>1.3 创建 API Token（供 GitHub Actions 写入 KV）</h3>
+        <ol>
+          <li>点击控制台右上角头像 → <strong>My Profile → API Tokens → Create Token → Create Custom Token</strong>。</li>
+          <li>Permissions 选择：<strong>Account → Workers KV Storage → Edit</strong>。</li>
+          <li>生成后立刻复制保存 <strong>API Token</strong>（页面关闭后无法再次查看）。</li>
+        </ol>
+
+        <ul class="checklist">
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s1-d1" />
+              <span class="check-text">已创建 D1 数据库 <code>101movies-sync</code> 并在 Console 成功执行建表 SQL。</span>
+            </label>
+          </li>
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s1-kv" />
+              <span class="check-text">已创建 KV 命名空间 <code>101movies-vod</code> 与具备 KV Edit 权限的 API Token。</span>
+            </label>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 2. 本地配置并推送 GitHub -->
+      <section class="card" id="step2">
+        <div class="card-header">
+          <span class="step-num">2</span>
+          <h2>更新本地 <code>wrangler.toml</code> 并推送到 GitHub</h2>
+        </div>
+
+        <h3>2.1 替换项目根目录的 <code>wrangler.toml</code></h3>
+        <p>原仓库的 <code>wrangler.toml</code> 中写死了原作者的备用域名和数据库 ID（且 <code>CATALOG_DB</code> 在开源版为空壳）。请直接将 <code>D:\projects\101movies\wrangler.toml</code> 替换为以下干净配置，并填入你第一步获取的两个 ID：</p>
+        <div class="code-wrap">
+          <div class="code-bar">
+            <span>TOML · D:\projects\101movies\wrangler.toml</span>
+            <button type="button" class="copy-btn">复制</button>
+          </div>
+          <pre><code>name = "101movies"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "101movies-sync"
+database_id = "填入你第一步创建的 D1 Database ID"
+
+[[kv_namespaces]]
+binding = "VOD_SITES_KV"
+id = "填入你第一步创建的 KV Namespace ID"</code></pre>
+        </div>
+
+        <h3>2.2 推送到你自己的 GitHub 私有仓库</h3>
+        <p>在 GitHub 新建一个空的 <strong>Private（私有）仓库</strong>（例如 <code>my-101movies</code>，Cloudflare Pages 支持免费关联私有仓库），然后在 <code>D:\projects\101movies</code> 打开终端执行：</p>
+        <div class="code-wrap">
+          <div class="code-bar">
+            <span>PowerShell · 推送代码到自己的仓库</span>
+            <button type="button" class="copy-btn">复制</button>
+          </div>
+          <pre><code>cd D:\projects\101movies
+git remote set-url origin https://github.com/你的用户名/my-101movies.git
+git add .
+git commit -m "chore: configure Cloudflare D1, KV hot-reload and scheduled VOD probe"
+git push -u origin main</code></pre>
+        </div>
+
+        <ul class="checklist">
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s2-wrangler" />
+              <span class="check-text">已将 <code>wrangler.toml</code> 中的 D1 与 KV ID 替换为自己的资源 ID。</span>
+            </label>
+          </li>
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s2-push" />
+              <span class="check-text">已将工程推送到自己的 GitHub 私有仓库。</span>
+            </label>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 3. Cloudflare Pages 部署 -->
+      <section class="card" id="step3">
+        <div class="card-header">
+          <span class="step-num">3</span>
+          <h2>在 Cloudflare Pages 部署网站并配置 TMDB Key</h2>
+        </div>
+
+        <h3>3.1 创建 Pages 项目并关联 Git</h3>
+        <ol>
+          <li>Cloudflare Dashboard → <strong>Workers &amp; Pages → Create → Pages → Connect to Git</strong>。</li>
+          <li>授权并选中你的 GitHub 仓库（<code>my-101movies</code>）。</li>
+          <li>构建设置填写如下，然后点击 <strong>Save and Deploy</strong>：
+            <ul>
+              <li><strong>Build command</strong>：<code>npm run build</code></li>
+              <li><strong>Build output directory</strong>：<code>dist</code></li>
+            </ul>
+          </li>
+        </ol>
+
+        <h3>3.2 添加环境变量（含 TMDB_API_KEY）</h3>
+        <p>首次构建完成后，进入该项目 → <strong>Settings → Variables and Secrets → Add</strong>（勾选 <strong>Encrypt / Secret</strong> 加密保存）：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>变量名</th>
+                <th>是否必填</th>
+                <th>填写说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>TMDB_API_KEY</code></td>
+                <td><span class="tag-req">必填</span></td>
+                <td>粘贴你的 32 位 TMDB v3 API Key（负责片单、海报、简介与中英文搜索匹配）</td>
+              </tr>
+              <tr>
+                <td><code>VOD_SITES_JSON</code></td>
+                <td><span class="tag-opt">可选兜底</span></td>
+                <td>KV 正常时优先读取 KV；若希望在 KV 异常时有兜底源，可填 1~2 个备用源 JSON 数组</td>
+              </tr>
+              <tr>
+                <td><code>DANMU_API_URL</code></td>
+                <td><span class="tag-opt">可选</span></td>
+                <td>如有自建 <code>huangxd-/danmu_api</code> 弹幕接口可填入，不填则关闭弹幕</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>3.3 确认 Bindings 绑定并重新部署</h3>
+        <ol>
+          <li>在项目 <strong>Settings → Bindings</strong> 确认 <code>DB</code>（D1）与 <code>VOD_SITES_KV</code>（KV）已绑定（如未自动显示，可在此手动添加同名绑定）。</li>
+          <li>切换到 <strong>Deployments</strong> 标签页，点击最新记录右侧的 <code>...</code> → <strong>Retry deployment</strong>，让刚填写的 <code>TMDB_API_KEY</code> 正式生效。</li>
+          <li><strong>（强烈推荐）绑定自定义域名</strong>：在 <strong>Custom domains → Set up a custom domain</strong> 绑定你托管在 Cloudflare 的子域名（如 <code>tv.yourdomain.com</code>），会自动签发免费 HTTPS，国内直连比默认 <code>*.pages.dev</code> 稳定得多。</li>
+        </ol>
+
+        <ul class="checklist">
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s3-deploy" />
+              <span class="check-text">已通过 Git 关联部署 Pages，并配置了 <code>TMDB_API_KEY</code>。</span>
+            </label>
+          </li>
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s3-redeploy" />
+              <span class="check-text">已确认 <code>DB</code> / <code>VOD_SITES_KV</code> 绑定并执行了一次 <strong>Retry deployment</strong>。</span>
+            </label>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 4. GitHub Actions 定时巡检 -->
+      <section class="card" id="step4">
+        <div class="card-header">
+          <span class="step-num">4</span>
+          <h2>在 GitHub 配置定时视频源巡检与 KV 热更新</h2>
+        </div>
+
+        <p>工程中已集成 <code>scripts/check-vod-sources.mjs</code> 和 <code>.github/workflows/update-vod-sources.yml</code>。它每 <strong>6 小时</strong>自动拉取候选源列表，按 101Movies 规范逐一校验（包含 MacCMS JSON 格式、<code>.m3u8/.mp4</code> 直链与 <code>wd=</code> 搜索能力），择优取最快的前 10 个写入 Cloudflare KV。</p>
+
+        <h3>4.1 在 GitHub 添加 Repository Secrets</h3>
+        <p>进入你的 GitHub 仓库 → <strong>Settings → Secrets and variables → Actions → Secrets → New repository secret</strong>，添加以下 4 个密钥：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Secret 名称</th>
+                <th>填写内容</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>CANDIDATE_FEED_URL</code></td>
+                <td>你的远程候选列表 JSON 地址（支持逗号或换行分隔多个 URL，自动兼容 <code>{ data: [{ name, link }] }</code>、<code>sites</code> 及纯数组格式）</td>
+              </tr>
+              <tr>
+                <td><code>CF_ACCOUNT_ID</code></td>
+                <td>第一步记下的 Cloudflare Account ID</td>
+              </tr>
+              <tr>
+                <td><code>CF_API_TOKEN</code></td>
+                <td>第一步创建的 Workers KV Edit 权限 API Token</td>
+              </tr>
+              <tr>
+                <td><code>CF_KV_NAMESPACE_ID</code></td>
+                <td>第一步创建的 <code>101movies-vod</code> Namespace ID</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>4.2 首次手动触发初始化视频源</h3>
+        <ol>
+          <li>打开 GitHub 仓库顶部 <strong>Actions</strong> → 左侧选择 <strong>Update VOD Sources (KV)</strong>。</li>
+          <li>点击右侧 <strong>Run workflow</strong>（首次可先勾选 <code>dry_run</code> 仅看检测报告，确认正常后再取消勾选正式写入 KV）。</li>
+          <li>运行结束后点进本次任务，在底部 Summary 表格即可查看入选源数量、延迟、M3U8 支持和淘汰统计。</li>
+        </ol>
+
+        <div class="callout tip">
+          <strong>✅ 热更新生效机制</strong>
+          脚本写入 KV（Key 为 <code>vod_sites_json</code>，报告在 <code>vod_sites_report</code>）后，线上 Cloudflare Pages <strong>最多 5 分钟内自动热加载</strong>新源列表，全程无需重部署。若某次网络异常导致可用源数低于安全阈值（默认 1），脚本会自动拒绝覆盖 KV 以保护线上不断服。
+        </div>
+
+        <ul class="checklist">
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s4-secrets" />
+              <span class="check-text">已在 GitHub Actions Secrets 配好 4 个变量。</span>
+            </label>
+          </li>
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s4-run" />
+              <span class="check-text">已手动触发一次 <strong>Update VOD Sources (KV)</strong> 并确认成功写入 KV。</span>
+            </label>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 5. 多设备使用与同步 -->
+      <section class="card" id="step5">
+        <div class="card-header">
+          <span class="step-num">5</span>
+          <h2>任意设备使用方式 &amp; 观看记录跨端同步</h2>
+        </div>
+
+        <h3>5.1 如何在任意设备上打开（免账号设计）</h3>
+        <p>101Movies 没有传统用户名/密码注册流程，所有设备直接通过浏览器打开你的网址即可：</p>
+        <div class="grid-2">
+          <div class="mini-card">
+            <h4>📱 手机 / 平板 / 电脑</h4>
+            <ul>
+              <li>浏览器直接访问你的域名即可使用。</li>
+              <li>iOS Safari / Android Chrome 可点击「添加到主屏幕」，像独立 App 一样全屏打开。</li>
+              <li>电脑全屏播放还支持 WebGPU / WebGL2 AI 超分与弹幕（如已配弹幕接口）。</li>
+            </ul>
+          </div>
+          <div class="mini-card">
+            <h4>📺 智能电视 / 电视盒子</h4>
+            <ul>
+              <li><strong>三星 (Tizen) / LG (webOS)</strong>：直接用系统自带浏览器打开并收藏。</li>
+              <li><strong>安卓电视 / 盒子</strong>：推荐安装 <strong>TVBro</strong> 或 <strong>BrowseHere</strong>，将你的网址设为<strong>启动主页</strong>。</li>
+              <li>页面已原生适配电视遥控器方向键和确认键操作。</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3>5.2 跨设备同步观看历史与收藏（4 位配对码）</h3>
+        <p>只需按第一步绑定好 Cloudflare D1（<code>DB</code>），即可在不同设备间实时同步最近 <strong>20 条观看历史</strong>（含精确播放秒数和集数）以及 <strong>60 条收藏列表</strong>：</p>
+        <ol>
+          <li><strong>在主设备（例如手机）上生成配对码</strong>：打开网站 → 点击顶部导航栏的 <strong>同步图标（🔄 循环双箭头）</strong> → 弹窗会自动生成一组 <strong>5 分钟有效的 4 位数字配对码</strong>。</li>
+          <li><strong>在新设备（例如电视或电脑）上输入配对码</strong>：同样打开你的网址 → 点击顶部 <strong>同步图标（🔄）</strong> → 在弹窗输入框中输入这 <strong>4 位数字</strong>并确认。</li>
+          <li><strong>实时自动同步</strong>：配对成功后两台设备的历史记录和收藏会自动合并。平时可以<strong>在手机上舒舒服服搜片、点收藏或试播，回到电视打开就能直接续播</strong>，彻底告别遥控器打字。</li>
+          <li><strong>添加更多设备 / 断开同步</strong>：在任意一台已同步设备上再次点开同步弹窗生成新 4 位码，即可把第 3、4 台设备加入同一同步组；不需要同步时在弹窗内点击断开同步即可（不会删除本地观看记录）。</li>
+        </ol>
+
+        <ul class="checklist">
+          <li>
+            <label class="check-item">
+              <input type="checkbox" data-step="s5-verify" />
+              <span class="check-text">已在手机与电视/电脑浏览器打开网站，播放正常且 4 位码同步测试通过。</span>
+            </label>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 6. 日常维护与排错 -->
+      <section class="card" id="maintain">
+        <div class="card-header">
+          <span class="step-num">6</span>
+          <h2>日常维护与常见故障排查</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>现象 / 需求</th>
+                <th>排查与处理方法</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>首页空白 / 搜不到任何片</strong></td>
+                <td>① 检查 Pages 的 <code>TMDB_API_KEY</code> 是否填了 32 位 v3 Key（而非超长 Read Access Token）且修改后执行过 <strong>Retry deployment</strong>；② 检查 KV 中 <code>vod_sites_json</code> 是否已有数据（无可用源时首页过滤会返回空）。</td>
+              </tr>
+              <tr>
+                <td><strong>点开同步提示不可用 / 500</strong></td>
+                <td>检查 Pages 的 <strong>Settings → Bindings</strong> 中是否存在名为 <code>DB</code> 的 D1 绑定，以及是否已在 D1 Console 执行过 <code>sync_groups</code> 和 <code>sync_codes</code> 建表 SQL。</td>
+              </tr>
+              <tr>
+                <td><strong>想查看每次自动巡检结果</strong></td>
+                <td>到 GitHub 仓库 <strong>Actions → Update VOD Sources (KV)</strong> 看最新运行记录的 Summary 表格，或在 Cloudflare KV 命名空间里直接查看 <code>vod_sites_report</code>。</td>
+              </tr>
+              <tr>
+                <td><strong>调整巡检数量或超时参数</strong></td>
+                <td>无需改代码，在 GitHub 仓库 <strong>Settings → Secrets and variables → Actions → Variables</strong> 中按需设置 <code>VOD_MAX_SITES</code>（默认 10）、<code>VOD_FAST_PROBE_COUNT</code>（默认 2）、<code>VOD_MAX_LATENCY_MS</code>（默认 4500）等变量。</td>
+              </tr>
+              <tr>
+                <td><strong>查看线上实时报错日志</strong></td>
+                <td>Cloudflare Pages 项目 → <strong>Functions → Real-time Logs → Begin log stream</strong>，刷新网页即可实时看到接口日志与报错信息。</td>
+              </tr>
+              <tr>
+                <td><strong>防额度被刷 / 隐私保护</strong></td>
+                <td>Cloudflare Pages Functions 免费版每日限 10 万次请求，KV 免费版每日限 10 万次读（已做 5 分钟内存缓存）。请勿把你的访问域名公开传播，避免被他人消耗免费额度。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="footer">
+        本地文档路径：<code>D:\projects\101movies\deploy-guide.html</code> · 勾选进度自动保存在浏览器本地
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = "101movies_deploy_checklist_v1";
+      const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"][data-step]'));
+      const progressText = document.getElementById("progress-text");
+      const progressFill = document.getElementById("progress-fill");
+      const resetBtn = document.getElementById("reset-progress");
+
+      function loadState() {
+        try {
+          return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {};
+        } catch {
+          return {};
+        }
+      }
+
+      function saveState(state) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch {}
+      }
+
+      function renderProgress() {
+        const total = checkboxes.length;
+        const done = checkboxes.filter((cb) => cb.checked).length;
+        if (progressText) progressText.textContent = done + " / " + total;
+        if (progressFill) progressFill.style.width = total ? Math.round((done / total) * 100) + "%" : "0%";
+      }
+
+      const saved = loadState();
+      checkboxes.forEach((cb) => {
+        const key = cb.getAttribute("data-step");
+        if (key && saved[key]) {
+          cb.checked = true;
+          cb.closest(".check-item")?.classList.add("done");
+        }
+        cb.addEventListener("change", () => {
+          const state = loadState();
+          state[key] = cb.checked;
+          saveState(state);
+          cb.closest(".check-item")?.classList.toggle("done", cb.checked);
+          renderProgress();
+        });
+      });
+      renderProgress();
+
+      resetBtn?.addEventListener("click", () => {
+        checkboxes.forEach((cb) => {
+          cb.checked = false;
+          cb.closest(".check-item")?.classList.remove("done");
+        });
+        saveState({});
+        renderProgress();
+      });
+
+      // Code copy buttons
+      document.querySelectorAll(".code-wrap").forEach((wrap) => {
+        const btn = wrap.querySelector(".copy-btn");
+        const code = wrap.querySelector("pre code");
+        if (!btn || !code) return;
+        btn.addEventListener("click", async () => {
+          const text = code.textContent || "";
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            ta.remove();
+          }
+          const orig = btn.textContent;
+          btn.textContent = "已复制 ✓";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = orig;
+            btn.classList.remove("copied");
+          }, 1600);
+        });
+      });
+
+      // Highlight active TOC link on scroll
+      const sections = Array.from(document.querySelectorAll("main section[id]"));
+      const tocLinks = Array.from(document.querySelectorAll(".toc a"));
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const id = entry.target.getAttribute("id");
+            tocLinks.forEach((a) => {
+              a.classList.toggle("active", a.getAttribute("href") === "#" + id);
+            });
+          });
+        },
+        { rootMargin: "-20% 0px -65% 0px" }
+      );
+      sections.forEach((sec) => observer.observe(sec));
+    })();
+  </script>
+</body>
+</html>
