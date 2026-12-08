@@ -3,18 +3,14 @@ compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 
-[vars]
-VITE_BACKUP_API_ORIGIN = "https://101movies-backup.pages.dev"
-
 [[d1_databases]]
 binding = "DB"
 database_name = "101movies-sync"
-database_id = "c3be0692-8e08-45b0-8d83-693e2597c5cd"
+database_id = "9d6b0d02-459f-4579-a37b-4df5fa0301ec"
 
-[[d1_databases]]
-binding = "CATALOG_DB"
-database_name = "101movies-catalog"
-database_id = "035737fb-d33d-47a1-92a3-40d5229dd971"
+[[kv_namespaces]]
+binding = "VOD_SITES_KV"
+id = "e95327bafed94b8ea4e03259a1416b55"
 
 # 启用视频源 KV 热更新时，请在 Cloudflare 创建 KV 命名空间并取消下方注释（填入你自己的 id），
 # 或者直接在 Cloudflare Pages 控制台 Settings -> Bindings 中添加名为 VOD_SITES_KV 的 KV 绑定。
