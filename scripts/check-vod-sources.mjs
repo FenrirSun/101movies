@@ -489,26 +489,8 @@ async function mapWithConcurrency(items, concurrency, workerFn) {
   return results;
 }
 
-function makeStableSiteId(apiUrl, fallbackIndex, usedIds) {
-  let base = `vod_${fallbackIndex + 1}`;
-  try {
-    const host = new URL(apiUrl)
-      .hostname.toLowerCase()
-      .replace(/^www\./, "")
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "");
-    if (host) {
-      base = `vod_${host.slice(0, 28)}`;
-    }
-  } catch {}
-
-  let candidate = base;
-  let seq = 2;
-  while (usedIds.has(candidate)) {
-    candidate = `${base}_${seq++}`;
-  }
-  usedIds.add(candidate);
-  return candidate;
+function makeStableSiteId(apiUrl) {
+  return "vod_" + createHash("sha256").update(normalizeApiUrl(apiUrl)).digest("hex").slice(0, 20);
 }
 
 // 使用与首页相同的中文片单。每类取六部周榜作品，再各取两部中、日、韩热门作品。
@@ -796,9 +778,8 @@ async function main() {
   const coverage = new Set(selected.flatMap(site => site.hits || [])).size;
   const fastCoverage = new Set(selected.slice(0, fastProbeCount).flatMap(site => site.hits || [])).size;
 
-  const usedIds = new Set();
   const vodSites = selected.map((item, idx) => ({
-    id: makeStableSiteId(item.api, idx, usedIds),
+    id: makeStableSiteId(item.api),
     name: item.name,
     api: item.api,
     enabled: true,

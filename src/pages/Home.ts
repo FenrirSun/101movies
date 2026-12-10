@@ -37,8 +37,9 @@ export function mount(container: HTMLElement): ViewCleanup {
   let tvCategory =
     normalizeCategoryId(safeSessionGet("home_tv_category")) || "all";
 
+  const regionShortcut = getLang() === "zh" ? "CN|HK|TW" : "HK";
   let region = safeSessionGet("home_region") ||
-    ((mediaType === "movie" ? movieCategory : tvCategory) === "hk" ? "HK" : "");
+    ((mediaType === "movie" ? movieCategory : tvCategory) === "hk" ? regionShortcut : "");
   if (movieCategory === "hk") movieCategory = "all";
   if (tvCategory === "hk") tvCategory = "all";
   let items: MediaItem[] = [];
@@ -123,7 +124,7 @@ export function mount(container: HTMLElement): ViewCleanup {
       else tvCategory = id;
       remember(`home_${mediaType}_category`, id);
       if (shortcut) {
-        region = "HK";
+        region = regionShortcut;
         regionSelect.value = region;
         remember("home_region", region);
       }
@@ -163,11 +164,11 @@ export function mount(container: HTMLElement): ViewCleanup {
   stage.appendChild(grid);
 
   const regionBar = document.createElement("label");
-  regionBar.className = "home-region";
   regionBar.textContent = getLang() === "zh" ? "国家/地区" : "Country / region";
   const regionSelect = document.createElement("select");
   const regions = [
-    ["", "全部", "All"], ["CN", "中国大陆", "Mainland China"], ["HK", "中国香港", "Hong Kong"],
+    ["", "全部", "All"], ["CN|HK|TW", "大陆及港台", "Mainland, HK & Taiwan"],
+    ["CN", "中国大陆", "Mainland China"], ["HK", "中国香港", "Hong Kong"],
     ["TW", "中国台湾", "Taiwan"], ["US", "美国", "United States"], ["JP", "日本", "Japan"],
     ["KR", "韩国", "South Korea"], ["GB", "英国", "United Kingdom"], ["FR", "法国", "France"],
     ["DE", "德国", "Germany"], ["IN", "印度", "India"], ["TH", "泰国", "Thailand"],
@@ -184,8 +185,24 @@ export function mount(container: HTMLElement): ViewCleanup {
     void loadPage(1);
   }, { signal });
   regionBar.append(regionSelect);
+  const yearBar = document.createElement("label");
+  yearBar.textContent = getLang() === "zh" ? "年份" : "Year";
+  const yearSelect = document.createElement("select");
+  yearSelect.add(new Option(getLang() === "zh" ? "全部" : "All", ""));
+  for (let year = new Date().getFullYear(); year >= 1900; year--) {
+    yearSelect.add(new Option(String(year), String(year)));
+  }
+  yearSelect.value = safeSessionGet("home_year") || "";
+  yearSelect.addEventListener("change", () => {
+    remember("home_year", yearSelect.value);
+    void loadPage(1);
+  }, { signal });
+  yearBar.append(yearSelect);
+  const filters = document.createElement("div");
+  filters.className = "home-region";
+  filters.append(regionBar, yearBar);
   stage.classList.add("home-scroll");
-  root.append(topBar, regionBar, stage);
+  root.append(topBar, filters, stage);
   container.replaceChildren(root);
 
   let gridRenderAbort: AbortController | null = null;
@@ -296,6 +313,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     const params = new URLSearchParams({ type: mediaType, region, lang: getLang(),
       genre: mediaType === "movie" ? movieCategory : tvCategory, page: String(page) });
     try {
+      if (yearSelect.value) params.set("year", yearSelect.value);
       const res = await fetch(`/api/tmdb/browse?${params}`, { signal: request.signal });
       if (!res.ok) throw new Error("Browse request failed");
       const data = await res.json();

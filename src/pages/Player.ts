@@ -93,7 +93,7 @@ export function getEpisodeLayoutMode(labels: string[]): EpisodeLayoutMode {
 const DEFAULT_SITE_TITLE = "101Movies";
 const DEFAULT_SITE_DESC =
   "Discover and stream trending movies and popular TV shows in high definition. Fast, ad-free streaming with smart TV navigation and real-time TMDB integration.";
-const DEFAULT_SITE_IMAGE = "https://101movies.cc/og-image.png?v=5";
+const DEFAULT_SITE_IMAGE = window.location.origin + "/og-image.png?v=5";
 
 function formatPlaybackTime(seconds?: number): string {
   if (!seconds || !Number.isFinite(seconds) || seconds < 1) return "0:00";
@@ -553,7 +553,7 @@ export function mount(
       "content",
       "101Movies - Cinematic Streaming Platform"
     );
-    setHeadMeta('meta[property="og:url"]', "content", "https://101movies.cc/");
+    setHeadMeta('meta[property="og:url"]', "content", window.location.origin + "/");
     setHeadMeta('meta[name="twitter:title"]', "content", DEFAULT_SITE_TITLE);
     setHeadMeta('meta[name="twitter:description"]', "content", DEFAULT_SITE_DESC);
     setHeadMeta('meta[name="twitter:image"]', "content", DEFAULT_SITE_IMAGE);
@@ -1260,7 +1260,10 @@ export function mount(
       targetSeasonIdx = 0;
     }
 
-    const targetEpIdx = savedProgress.episodeIndex ?? 0;
+    const episodes = targetSeasons[targetSeasonIdx]?.episodes || targetServer.episodes;
+    const label = savedProgress.episodeLabel;
+    const byLabel = label ? episodes.findIndex((ep, idx) => formatEpisodeLabel(ep.name, idx) === label) : -1;
+    const targetEpIdx = byLabel >= 0 ? byLabel : savedProgress.episodeIndex ?? 0;
     const seekTo = savedProgress.currentTime ?? 0;
 
     const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
@@ -1301,11 +1304,15 @@ export function mount(
     for (let offset = 1; offset < sources.length; offset++) {
       const candidateIdx = (activeServerIndex + offset) % sources.length;
       if (!triedServerIndices.has(candidateIdx)) {
+        const candidate = sources[candidateIdx];
+        if (currentSeasonNum !== undefined && !candidate.seasons?.some(s => s.seasonNumber === currentSeasonNum)) continue;
         const nextSeasonIdx = resolveTargetSeasonIndex(
           sources[candidateIdx],
           currentSeasonNum,
           activeSeasonIndex
         );
+        const episodes = candidate.seasons?.[nextSeasonIdx]?.episodes || candidate.episodes;
+        if (!episodes[activeEpisodeIndex]) continue;
         const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
         serverPage = findPageForSourceIndex(pages, candidateIdx);
         startPlaybackWithProgress(
@@ -1639,23 +1646,55 @@ export function mount(
       retryPlayBtn.className = "server-pill";
       retryPlayBtn.tabIndex = 0;
       retryPlayBtn.innerHTML = `<span class="server-pill-inner">${icons.refreshCw("", 13)}<span class="server-pill-name">${escapeHtml(t("player.retry"))}</span></span>`;
-      retryPlayBtn.addEventListener("click", () => {
-        const retrySrv =
-          failoverStartServerIndex >= 0 && failoverStartServerIndex < sources.length
-            ? failoverStartServerIndex
-            : activeServerIndex ?? 0;
-        const curSeasonNum = getDerivedState().currentSeasonGroup?.seasonNumber;
-        const nextSeasonIdx = resolveTargetSeasonIndex(
-          sources[retrySrv],
-          curSeasonNum,
-          activeSeasonIndex
-        );
-        startPlaybackWithProgress(
-          retrySrv,
-          nextSeasonIdx,
-          activeEpisodeIndex,
-          currentVideoTime
-        );
+      retryPlayBtn.addEventListener("click", async () => {
+        if (retryPlayBtn.disabled) return;
+        retryPlayBtn.disabled = true;
+        const original = sources[failoverStartServerIndex] || derived.activeServer;
+        const season = derived.currentSeasonGroup?.seasonNumber;
+        const label = formatEpisodeLabel(derived.activeEpisodeObj?.name || "", activeEpisodeIndex);
+        try {
+          const res = original?.isManual
+            ? await api.searchRawVodSources(type, id, manualQuery.trim() || original.vodName, signal, true)
+            : type === "tv" && season !== undefined
+              ? await api.resolveVodSeason(id, season, signal, true)
+              : await api.resolveVodStreams(type, id, undefined, [], signal, true);
+          if (signal.aborted || !retryPlayBtn.isConnected || !playbackError) return;
+          if (original?.isManual) {
+            const picked = res.sources.find(src => src.sourceId === original.sourceId);
+            if (picked) manualOverrideSource = { ...picked, isManual: true };
+          } else if (res.sources.length) {
+            if (season !== undefined) {
+              // Keep other loaded seasons when just this season's URLs have expired.
+              for (const updated of res.sources) {
+                const index = defaultSources.findIndex(src => src.sourceId === updated.sourceId);
+                if (index < 0) defaultSources.push(updated);
+                else {
+                  const other = defaultSources[index].seasons?.filter(s => s.seasonNumber !== season) || [];
+                  const seasons = [...other, ...(updated.seasons || [])].sort((a, b) => a.seasonNumber - b.seasonNumber);
+                  defaultSources[index] = { ...updated, seasons };
+                }
+              }
+            } else defaultSources = res.sources;
+          }
+          rebuildSourcesList();
+          if (!original?.isManual && res.sources.length && !res.sources.some(s => s.sourceId === original?.sourceId)) {
+            failoverStartServerIndex = sources.findIndex(s => s.sourceId === res.sources[0].sourceId);
+          } else {
+            failoverStartServerIndex = sources.findIndex(s => s.sourceId === original?.sourceId);
+          }
+        } catch {
+          // A transient lookup failure can still leave a usable direct URL.
+        }
+        if (signal.aborted || !retryPlayBtn.isConnected || !playbackError) return;
+        retryPlayBtn.disabled = false;
+        const retrySrv = Math.max(0, failoverStartServerIndex);
+        const target = sources[retrySrv];
+        if (!target) return;
+        const nextSeasonIdx = resolveTargetSeasonIndex(target, season, activeSeasonIndex);
+        const episodes = target.seasons?.[nextSeasonIdx]?.episodes || target.episodes;
+        const byLabel = episodes.findIndex((ep, idx) => formatEpisodeLabel(ep.name, idx) === label);
+        serverPage = findPageForSourceIndex(buildServerPages(sources, serverBarWidth, detectedQualities), retrySrv);
+        startPlaybackWithProgress(retrySrv, nextSeasonIdx, byLabel >= 0 ? byLabel : activeEpisodeIndex, currentVideoTime);
       });
       const searchMatchBtn = document.createElement("button");
       searchMatchBtn.type = "button";
@@ -1694,6 +1733,7 @@ export function mount(
 
       hlsController = createHlsPlayer(videoWrap, {
         src: derived.activeStreamUrl,
+        proxyAuth: derived.activeEpisodeObj?.proxyAuth,
         initialTime: initialSeekTime,
         isAnimation: isAnimationTitle(details),
         danmakuEnabled: isDanmakuEffectivelyOn(),

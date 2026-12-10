@@ -1,14 +1,12 @@
 import {
   computeSearchRelevance,
-  getTmdbKey,
-  searchTmdbWithVodAvailability,
+  searchTmdb,
 } from "../../_shared/tmdbSearch";
-import { loadVodSitesWithKv } from "../../_shared/tvboxService";
+import { getTmdbKey } from "../../_shared/tmdb";
 
 export { computeSearchRelevance };
 
 export const onRequestGet: PagesFunction = async (context) => {
-  await loadVodSitesWithKv(context.env as Record<string, any>);
   const url = new URL(context.request.url);
   const query = url.searchParams.get("q")?.trim() || "";
   if (query.length > 80) {
@@ -19,7 +17,8 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
   const apiKey = getTmdbKey(context.env);
 
-  if (!query || !apiKey) {
+  if (!apiKey) return Response.json({ error: "TMDB unavailable" }, { status: 503 });
+  if (!query) {
     return Response.json(
       { results: [] },
       { headers: { "Cache-Control": "public, max-age=0, s-maxage=60" } }
@@ -27,24 +26,20 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
 
   try {
-    const verified = await searchTmdbWithVodAvailability(
-      query,
-      apiKey,
-      (context.env as any)?.CATALOG_DB
-    );
-    const hasResults = Array.isArray(verified) && verified.length > 0;
+    const results = await searchTmdb(query, apiKey);
+    const hasResults = results.length > 0;
     return Response.json(
-      { page: 1, results: verified },
+      { page: 1, results },
       {
         headers: {
           "Cache-Control": hasResults
-            ? "public, max-age=1800, s-maxage=10800, stale-while-revalidate=86400"
+            ? "public, max-age=300, s-maxage=1800, stale-while-revalidate=1800"
             : "public, max-age=0, s-maxage=60",
         },
       }
     );
   } catch (err: any) {
-    console.error(err);
-    return Response.json({ error: "Failed to fetch from TMDB" }, { status: 500 });
+    console.warn("TMDB search unavailable");
+    return Response.json({ error: "Failed to fetch from TMDB" }, { status: 502 });
   }
 };

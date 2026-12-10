@@ -356,6 +356,7 @@ function isBrowserOffline(): boolean {
 }
 
 function isSyncFailoverStatus(res: Response): boolean {
+  if (res.headers.get("X-Rate-Limit") === "burst") return false;
   return (
     res.status === 429 ||
     res.status === 502 ||
@@ -591,8 +592,8 @@ export async function checkPendingGroupPaired(
   pushInflightCount++;
   try {
     const { res, quotaOrUnavailable, offline } = await syncFetch(
-      `/api/sync/state?groupId=${encodeURIComponent(pendingGroupId)}`,
-      { cache: "no-store" },
+      "/api/sync/state",
+      { cache: "no-store", headers: { Authorization: "Bearer " + pendingGroupId } },
       signal
     );
     if (quotaOrUnavailable && !offline) {
@@ -710,10 +711,10 @@ export async function pullSyncState(force = false): Promise<boolean> {
   pullPromise = (async () => {
     try {
       const since = getLocalUpdatedAt();
-      const qs = since > 0 ? `&since=${since}` : "";
+      const qs = since > 0 ? "?since=" + since : "";
       const { res, quotaOrUnavailable, offline } = await syncFetch(
-        `/api/sync/state?groupId=${encodeURIComponent(groupId)}${qs}`,
-        { cache: "no-store" }
+        "/api/sync/state" + qs,
+        { cache: "no-store", headers: { Authorization: "Bearer " + groupId } }
       );
       lastPullAt = Date.now();
       if (quotaOrUnavailable && !offline) {
@@ -792,10 +793,9 @@ export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
       "/api/sync/state",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + groupId },
         keepalive: Boolean(opts.keepalive),
         body: JSON.stringify({
-          groupId,
           history: effectiveHistory,
           saved: effectiveSaved,
           historyMode: effectiveHistoryMode,

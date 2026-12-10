@@ -1,7 +1,6 @@
 import { stripM3u8Ads } from "../../src/m3u8Filter.js";
 import {
   createVodProxySigner,
-  getVodProxyDirPrefix,
   type VodProxyMode,
 } from "./vodProxySign.js";
 
@@ -488,55 +487,27 @@ export async function rewriteAndSignM3u8Playlist(
     });
   }
 
-  const uniqueTargets = new Map<
-    string,
-    { prefix: string; mode: VodProxyMode }
-  >();
-  if (options?.manifestOnly && options?.manifestOnlyEnforced) {
-    // Single-pass optimization for manifestOnlyEnforced: common HTTPS media playlists have zero proxy targets
-    const unsignedText = rewriteM3u8Lines(cleaned, baseUrl, {
-      manifestOnly: options?.manifestOnly,
-      manifestOnlyEnforced: options?.manifestOnlyEnforced,
-      reqOrigin: options?.reqOrigin,
-    });
-    if (!unsignedText.includes("/api/vod/proxy?")) {
-      return unsignedText;
-    }
-  }
-  rewriteM3u8Lines(cleaned, baseUrl, {
+  // Sign exact child playlists and keys. A grant never covers an entire CDN directory.
+  const targets = new Map<string, { url: string; mode: VodProxyMode }>();
+  const urls = new Map<string, string>();
+  const rewrite = () => rewriteM3u8Lines(cleaned, baseUrl, {
     manifestOnly: options?.manifestOnly,
     manifestOnlyEnforced: options?.manifestOnlyEnforced,
     reqOrigin: options?.reqOrigin,
     onProxyTarget: (abs, mode) => {
-      const prefix = getVodProxyDirPrefix(abs);
-      uniqueTargets.set(`${mode}\n${prefix}`, { prefix, mode });
+      const key = mode + "\n" + abs.href;
+      if (urls.has(key)) return urls.get(key)!;
+      if (targets.size >= 256) throw new ProxyTargetError("Too many child manifests", 413);
+      targets.set(key, { url: abs.href, mode });
       return "";
     },
   });
-
-  const sigMap = new Map<string, string>();
-  for (const [key, item] of uniqueTargets) {
-    sigMap.set(key, await signer.signPrefixToken(item.prefix, item.mode));
-  }
-
-  return rewriteM3u8Lines(cleaned, baseUrl, {
-    manifestOnly: options?.manifestOnly,
-    manifestOnlyEnforced: options?.manifestOnlyEnforced,
-    reqOrigin: options?.reqOrigin,
-    onProxyTarget: (abs, mode, isPlaylist) => {
-      const prefix = getVodProxyDirPrefix(abs);
-      const sig = sigMap.get(`${mode}\n${prefix}`) || "";
-      const modeParam =
-        mode === "full"
-          ? "mode=full&"
-          : isPlaylist
-          ? "mode=manifest&"
-          : "";
-      return `/api/vod/proxy?${modeParam}url=${encodeURIComponent(
-        abs.toString()
-      )}&exp=${signer.exp}&p=${encodeURIComponent(prefix)}&sig=${sig}`;
-    },
-  });
+  const direct = rewrite();
+  if (!targets.size) return direct;
+  await Promise.all(Array.from(targets, async ([key, item]) => {
+    urls.set(key, await signer.signExactUrl(item.url, item.mode));
+  }));
+  return rewrite();
 }
 
 function isImmutableMediaSegmentPath(pathLower: string): boolean {

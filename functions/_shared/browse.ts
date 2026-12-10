@@ -6,12 +6,14 @@ export async function browsePage(query: URLSearchParams, apiKey: string): Promis
   const page = Number(query.get("page") || 1);
   const genre = query.get("genre") || "all";
   const region = query.get("region") || "";
+  const year = query.get("year") || "";
+  if (year && !/^(19|20)\d{2}$/.test(year)) return Response.json({ error: "Invalid year" }, { status: 400 });
   if ((type !== "movie" && type !== "tv") || !Number.isInteger(page) ||
-      page < 1 || page > 500 || (region && !/^[A-Z]{2}$/.test(region)) ||
+      page < 1 || page > 500 || (region && region !== "CN|HK|TW" && !/^[A-Z]{2}$/.test(region)) ||
       !MEDIA_CATEGORIES.some(c => c.id === genre)) {
     return Response.json({ error: "Invalid browse filters" }, { status: 400 });
   }
-  return fetchPage(type, apiKey, query.get("lang"), page, genre, region);
+  return fetchPage(type, apiKey, query.get("lang"), page, genre, region, year);
 }
 
 // 年度榜单与首页均展示 TMDB 片单，播放源在进入详情时匹配。

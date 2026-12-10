@@ -36,20 +36,6 @@ const overlays = [
     fallbackEnv: "M3U8_FILTER_SOURCE_B64",
     marker: "export function stripM3u8Ads",
   },
-  {
-    name: "tmdbSearch",
-    targetRel: "functions/_shared/tmdbSearch.ts",
-    prefix: "TMDB_SEARCH_GZ",
-    fallbackEnv: null,
-    marker: "export async function searchTmdbWithVodAvailability",
-  },
-  {
-    name: "vodCatalog",
-    targetRel: "functions/_shared/vodCatalog.ts",
-    prefix: "VOD_CATALOG_GZ",
-    fallbackEnv: null,
-    marker: "export async function queryCatalogForAvailability",
-  },
 ];
 
 for (const overlay of overlays) {

@@ -29,20 +29,38 @@ let configuredVodSites: VodSite[] = [];
 let configuredQualityTiers: Record<string, number> = {};
 let configuredFastProbeSites: { id: string; url: string }[] = [];
 
-export function setConfiguredVodSites(sites: VodSite[]): void {
+// Opaque, deterministic identifiers only. Never use these hashes as credentials.
+function fingerprint(value: string): string {
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  for (let i = 0; i < value.length; i++) {
+    a = Math.imul(a ^ value.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ value.charCodeAt(i), 0x5bd1e995);
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+}
+
+let vodConfigVersion = "empty";
+export function getVodConfigVersion(): string {
+  return vodConfigVersion;
+}
+
+function installSites(sites: VodSite[]): boolean {
   const cleanSites: VodSite[] = [];
-  const tiers: Record<string, number> = {};
+  const tiers: Record<string, number> = Object.create(null);
   const fastProbes: { id: string; url: string }[] = [];
   const seenIds = new Set<string>();
 
   for (const rawSite of sites) {
-    if (!rawSite || typeof rawSite !== "object") continue;
+    if (!rawSite || typeof rawSite !== "object") return false;
     const id = String(rawSite.id || "").trim();
     const name = String(rawSite.name || "").trim();
     const api = String(rawSite.api || "").trim();
-    if (!id || !name || seenIds.has(id)) continue;
-    if (!api.startsWith("http://") && !api.startsWith("https://")) continue;
-
+    if (!id || !name || seenIds.has(id)) return false;
+    try {
+      const parsed = new URL(api);
+      if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password || parsed.hash) return false;
+    } catch { return false; }
+    if (rawSite.enabled !== undefined && typeof rawSite.enabled !== "boolean") return false;
     seenIds.add(id);
     const tier =
       typeof rawSite.tier === "number" && Number.isFinite(rawSite.tier)
@@ -68,7 +86,7 @@ export function setConfiguredVodSites(sites: VodSite[]): void {
       serverNumber,
     });
     tiers[id] = tier;
-    tiers[`server${serverNumber}`] = tier;
+    tiers[getPublicSourceId(cleanSites[cleanSites.length - 1])] = tier;
     if (enabled && fastProbe) {
       fastProbes.push({ id, url: normalizeApiUrl(api) });
     }
@@ -83,9 +101,18 @@ export function setConfiguredVodSites(sites: VodSite[]): void {
     }
   }
 
+  if (!cleanSites.some(site => site.enabled)) return false;
+  const version = fingerprint(JSON.stringify(cleanSites));
+  if (version !== vodConfigVersion) {
+    resolvedStreamsCache.clear();
+    availabilityCache.clear();
+    siteCircuitMap.clear();
+    vodConfigVersion = version;
+  }
   configuredVodSites = cleanSites;
   configuredQualityTiers = tiers;
   configuredFastProbeSites = fastProbes;
+  return true;
 }
 
 export function configureVodSitesFromRaw(raw: string): boolean {
@@ -100,17 +127,9 @@ export function configureVodSitesFromRaw(raw: string): boolean {
 
   try {
     const parsed = JSON.parse(trimmed);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const prevRaw = configuredVodSitesRaw;
-      setConfiguredVodSites(parsed as VodSite[]);
-      if (configuredVodSites.length > 0) {
-        configuredVodSitesRaw = trimmed;
-        if (prevRaw !== null && prevRaw !== trimmed) {
-          resolvedStreamsCache.clear();
-          availabilityCache.clear();
-        }
-        return true;
-      }
+    if (Array.isArray(parsed) && installSites(parsed)) {
+      configuredVodSitesRaw = trimmed;
+      return true;
     }
   } catch {
     // Ignore malformed VOD JSON configuration
@@ -128,28 +147,7 @@ export function configureVodSitesFromEnv(env?: Record<string, any>): VodSite[] {
       ? process.env.VOD_SITES_JSON.trim()
       : "";
 
-  if (!raw) {
-    if (configuredVodSitesRaw !== null) {
-      configuredVodSitesRaw = null;
-      setConfiguredVodSites([]);
-    }
-    return configuredVodSites;
-  }
-
-  if (raw === configuredVodSitesRaw) {
-    return configuredVodSites;
-  }
-
-  try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      configuredVodSitesRaw = raw;
-      setConfiguredVodSites(parsed as VodSite[]);
-    }
-  } catch {
-    // Ignore malformed VOD_SITES_JSON configuration
-  }
-
+  if (raw) configureVodSitesFromRaw(raw);
   return configuredVodSites;
 }
 
@@ -178,8 +176,8 @@ function getPublicSourceNumber(site: VodSite): number {
   return idx >= 0 ? idx + 1 : 1;
 }
 
-function getPublicSourceId(site: VodSite, suffix = ""): string {
-  return `server${getPublicSourceNumber(site)}${suffix}`;
+export function getPublicSourceId(site: VodSite, suffix = ""): string {
+  return "src-" + fingerprint(normalizeApiUrl(site.api)) + suffix;
 }
 
 function getPublicSourceName(site: VodSite): string {
@@ -3501,12 +3499,12 @@ export function isMediaUnreleased(
     if (typeof data.number_of_episodes === "number" && data.number_of_episodes <= 0) {
       return true;
     }
-    return voteCount === 0;
+    return false;
   }
 
   if (MOVIE_UNRELEASED_STATUSES.has(status)) return true;
   if (dateStr && dateStr > todayIso) return true;
-  return voteCount === 0;
+  return !dateStr && voteCount === 0;
 }
 
 async function getTmdbCandidateMetadata(
@@ -3525,7 +3523,7 @@ async function getTmdbCandidateMetadata(
     typeof caches !== "undefined" ? (caches as any).default : null;
   const edgeCacheReq =
     tmdbId && edgeCache
-      ? new Request(`https://tmdb-meta.101movies.internal/v9/${type}/${tmdbId}`, {
+      ? new Request(`https://tmdb-meta.101movies.internal/v10/${type}/${tmdbId}`, {
           method: "GET",
         })
       : null;
@@ -3607,9 +3605,6 @@ async function getTmdbCandidateMetadata(
       if (hintDate > todayIso) {
         isUnreleased = true;
       }
-    }
-    if (Number(hintItem.vote_count || 0) === 0) {
-      isUnreleased = true;
     }
     if (
       Array.isArray(hintItem.genre_ids) &&
@@ -4363,22 +4358,8 @@ function assembleRawPickerSources(params: {
 }
 
 export interface CatalogResolveHooks {
-  isReady: () => Promise<boolean>;
-  queryIds: (params: {
-    preparedTargets: PreparedTargetTitle[];
-    mediaType: "movie" | "tv";
-    isAnimation?: boolean;
-    targetYear?: string;
-    originCountries?: string[];
-    originalLanguage?: string;
-    enabledSiteIds: string[];
-  }) => Promise<Map<string, string[]>>;
-  fetchBatchesByIds: (
-    sites: VodSite[],
-    idsBySite: Map<string, string[]>,
-    timeoutMs: number
-  ) => Promise<RawSiteBatch[]>;
-  upsertItems: (siteId: string, rawItems: any[]) => Promise<void>;
+  lookup(sites: VodSite[]): Promise<{ batches: RawSiteBatch[]; attempts: number }>;
+  save(ids: Map<string, string[]>): Promise<void>;
 }
 
 export async function resolveStreamsForMedia(params: {
@@ -4389,6 +4370,8 @@ export async function resolveStreamsForMedia(params: {
   tmdbApiKey?: string;
   seasonNumber?: number;
   rawMode?: boolean;
+  bypassCache?: boolean;
+  previousAttempts?: number;
   catalogHooks?: CatalogResolveHooks;
   waitUntil?: (promise: Promise<unknown>) => void;
 }): Promise<VodResolveResponse> {
@@ -4410,9 +4393,9 @@ export async function resolveStreamsForMedia(params: {
     seasonNumber > 0
       ? Math.floor(seasonNumber)
       : undefined;
-  const cacheKey = `${type}:${tmdbId}:s${normalizedSeasonNum || 0}:r${rawMode ? 1 : 0}:${customKeyword || ""}:${disabledSiteIds.join(",")}`;
+  const cacheKey = vodConfigVersion + ":" + `${type}:${tmdbId}:s${normalizedSeasonNum || 0}:r${rawMode ? 1 : 0}:${customKeyword || ""}:${disabledSiteIds.join(",")}`;
   const cachedResolved = resolvedStreamsCache.get(cacheKey);
-  if (cachedResolved && cachedResolved.expiresAt > Date.now()) {
+  if (!params.bypassCache && cachedResolved && cachedResolved.expiresAt > Date.now()) {
     return cachedResolved.data;
   }
 
@@ -4535,7 +4518,7 @@ export async function resolveStreamsForMedia(params: {
       ...(matchedSources.length === 0 && hadUpstreamErrors ? { hadTransientErrors: true } : {}),
     };
     if (!(matchedSources.length === 0 && hadUpstreamErrors)) {
-      setBoundedCache(resolvedStreamsCache, cacheKey, { data: response, expiresAt: Date.now() + 5 * 60 * 1000 }, 300);
+      setBoundedCache(resolvedStreamsCache, cacheKey, { data: response, expiresAt: Date.now() + (matchedSources.length ? 300_000 : 30_000) }, 300);
     }
     return response;
   }
@@ -4604,7 +4587,7 @@ export async function resolveStreamsForMedia(params: {
       setBoundedCache(
         resolvedStreamsCache,
         cacheKey,
-        { data: response, expiresAt: Date.now() + (matchedSources.length > 0 ? 30 : 2) * 60 * 1000 },
+        { data: response, expiresAt: Date.now() + (matchedSources.length ? 300_000 : 30_000) },
         300
       );
     }
@@ -4619,7 +4602,7 @@ export async function resolveStreamsForMedia(params: {
   const maxKeywordsToTry = Math.min(searchKeywords.length, 3);
   const batchesBySite = new Map<string, RawSiteBatch>();
   const quickMatchedSites = new Set<string>();
-  let vodSubrequestsUsed = 0;
+  let vodSubrequestsUsed = params.previousAttempts || 0;
 
   const mergeSiteBatch = (b: RawSiteBatch) => {
     const prev = batchesBySite.get(b.site.id);
@@ -4646,37 +4629,21 @@ export async function resolveStreamsForMedia(params: {
     return ok;
   };
 
-  let catalogWasActive = false;
-  if (!trimmedCustomKeyword && catalogHooks && (await catalogHooks.isReady())) {
-    catalogWasActive = true;
-    const idsBySite = await catalogHooks.queryIds({
-      preparedTargets,
-      mediaType: type,
-      isAnimation: meta.isAnimation,
-      targetYear: releaseYear,
-      originCountries: meta.originCountries,
-      originalLanguage: meta.originalLanguage,
-      enabledSiteIds: activeSites.map((s) => s.id),
-    });
-    const catalogSites = activeSites.filter(
-      (s) => (idsBySite.get(s.id)?.length || 0) > 0
-    );
-    if (catalogSites.length > 0) {
-      vodSubrequestsUsed += catalogSites.length;
-      const idBatches = await catalogHooks.fetchBatchesByIds(
-        catalogSites,
-        idsBySite,
-        4000
-      );
-      for (const b of idBatches) {
-        mergeSiteBatch(b);
-      }
+  const useCatalog = catalogHooks && !trimmedCustomKeyword && !disabledSiteIds.length;
+  if (useCatalog && !params.bypassCache) {
+    const indexed = await catalogHooks.lookup(activeSites);
+    vodSubrequestsUsed += indexed.attempts;
+    for (const batch of indexed.batches) mergeSiteBatch(batch);
+    if (quickMatchedSites.size < 3) {
+      // Do not let partial or stale IDs suppress a fresh keyword lookup.
+      batchesBySite.clear();
+      quickMatchedSites.clear();
     }
   }
 
   const primaryNorm = normalizeTitleForComparison(searchKeywords[0] || "");
-  if (!(catalogWasActive && quickMatchedSites.size >= 3)) {
-    const healQueue: RawSiteBatch[] = [];
+  const indexHit = quickMatchedSites.size >= 3;
+  if (!indexHit) {
     for (let kIdx = 0; kIdx < maxKeywordsToTry; kIdx++) {
       if (vodSubrequestsUsed >= MAX_VOD_SUBREQUESTS) break;
       const kw = searchKeywords[kIdx];
@@ -4718,13 +4685,7 @@ export async function resolveStreamsForMedia(params: {
         keyword: kw,
         roundTimeoutMs,
         maxSites: remainingBudget,
-        hasMatchFn: (b) => {
-          const ok = mergeSiteBatch(b);
-          if (ok && catalogWasActive) {
-            healQueue.push(b);
-          }
-          return ok;
-        },
+        hasMatchFn: mergeSiteBatch,
         onOutcome: trackOutcome,
       });
 
@@ -4732,17 +4693,6 @@ export async function resolveStreamsForMedia(params: {
         if (!batchesBySite.has(b.site.id)) {
           batchesBySite.set(b.site.id, b);
         }
-      }
-    }
-
-    if (catalogWasActive && catalogHooks && healQueue.length > 0) {
-      const healPromise = Promise.allSettled(
-        healQueue.map((b) => catalogHooks.upsertItems(b.site.id, b.list))
-      );
-      if (waitUntil) {
-        waitUntil(healPromise);
-      } else {
-        healPromise.catch(() => {});
       }
     }
   }
@@ -4804,6 +4754,7 @@ export async function resolveStreamsForMedia(params: {
     playGroupsCache,
   });
 
+  const catalogEntries = new Map<string, string[]>();
   for (const batch of allBatches) {
     const siteSources = assembleSourcesFromRawBatch({
       batch,
@@ -4820,7 +4771,22 @@ export async function resolveStreamsForMedia(params: {
     });
     if (siteSources.length > 0) {
       matchedSources.push(...siteSources);
+      if (useCatalog && !indexHit) {
+        const ids = siteSources.flatMap(source => [source.vodId, ...(source.seasons || []).map(season => season.vodId)])
+          .map(String).filter(id => /^\d{1,18}$/.test(id));
+        if (ids.length) catalogEntries.set(getPublicSourceId(batch.site), [...new Set(ids)].slice(0, 40));
+      }
     }
+  }
+
+  // A quick match can still fail final cross-site checks. Never cache a false empty result.
+  if (indexHit && !matchedSources.length) {
+    return resolveStreamsForMedia({ ...params, bypassCache: true, previousAttempts: vodSubrequestsUsed });
+  }
+  if (useCatalog && catalogEntries.size) {
+    const save = catalogHooks.save(catalogEntries);
+    if (waitUntil) waitUntil(save);
+    else await save;
   }
 
   const normPrimary = normalizeTitleForComparison(
@@ -4937,7 +4903,7 @@ export async function resolveStreamsForMedia(params: {
   };
 
   if (!hasTransientEmpty) {
-    const ttl = matchedSources.length > 0 ? 30 * 60 * 1000 : 60 * 1000;
+    const ttl = matchedSources.length > 0 ? (isOngoingTitle ? 300_000 : 900_000) : 30_000;
     setBoundedCache(
       resolvedStreamsCache,
       cacheKey,

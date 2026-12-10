@@ -703,6 +703,11 @@ export async function handlePairSyncCode(
   };
 }
 
+// The existing random group ID is a bearer credential. Keep it out of URLs and access logs.
+export function readSyncCredential(header: string | null | undefined): string {
+  return header?.match(/^Bearer ([a-zA-Z0-9_-]{8,64})$/i)?.[1] || "";
+}
+
 export async function handleGetSyncState(
   env: SyncEnv,
   groupIdRaw: string,

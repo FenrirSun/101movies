@@ -1737,8 +1737,7 @@ svg {
   }
 
   .media-card-img,
-  .media-card-fallback,
-  .move-card-art {
+  .media-card-fallback {
     transform: translate3d(0, 0, 0) scale(1);
     will-change: transform;
     backface-visibility: hidden;
@@ -1748,9 +1747,7 @@ svg {
   .media-card:hover .media-card-img,
   .media-card:focus .media-card-img,
   .media-card:hover .media-card-fallback,
-  .media-card:focus .media-card-fallback,
-  .move-card:hover .move-card-art,
-  .move-card:focus .move-card-art {
+  .media-card:focus .media-card-fallback {
     transform: translate3d(0, 0, 0) scale(1.05);
   }
 }
@@ -2100,245 +2097,6 @@ svg {
   color: rgba(255, 255, 255, 0.24);
   letter-spacing: 0.02em;
   line-height: 1.4;
-}
-
-.empty-state-contact {
-  margin-top: 4px;
-}
-
-.empty-state-credit-link {
-  color: rgba(255, 255, 255, 0.38);
-  text-decoration: none;
-  outline: none;
-  transition: color 200ms ease;
-}
-
-@media (hover: hover) {
-  .empty-state-credit-link:hover {
-    color: rgba(255, 255, 255, 0.8);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-}
-
-.empty-state-credit-link:focus-visible {
-  color: rgba(255, 255, 255, 0.8);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* Search Empty-State 7-Day Traffic & Contact Card */
-.search-pulse-card {
-  width: 100%;
-  max-width: 460px;
-  border-radius: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background-color: rgba(255, 255, 255, 0.02);
-  overflow: hidden;
-  text-align: left;
-}
-
-.search-pulse-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 13px 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.search-pulse-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.56);
-}
-
-.search-pulse-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  background-color: #22c55e;
-  flex-shrink: 0;
-}
-
-.search-pulse-tag {
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.34);
-  white-space: nowrap;
-}
-
-.search-pulse-metrics {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 26px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.search-pulse-stat {
-  flex: 1 1 0%;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-}
-
-.search-pulse-num {
-  font-size: 32px;
-  font-weight: 600;
-  line-height: 1.05;
-  letter-spacing: -0.02em;
-  color: #ffffff;
-}
-
-.search-pulse-unit {
-  font-weight: 400;
-  color: rgba(255, 255, 255, 0.36);
-  margin-left: 1px;
-}
-
-.search-pulse-label {
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.42);
-}
-
-.search-pulse-divider {
-  width: 1px;
-  height: 48px;
-  background-color: rgba(255, 255, 255, 0.1);
-  flex-shrink: 0;
-}
-
-.search-contact-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 15px 18px;
-  border: none;
-  background-color: transparent;
-  color: rgba(255, 255, 255, 0.56);
-  cursor: pointer;
-  outline: none;
-  text-align: left;
-  transition: background-color 180ms ease, color 180ms ease;
-}
-
-@media (hover: hover) {
-  .search-contact-btn:hover {
-    background-color: rgba(255, 255, 255, 0.04);
-    color: #ffffff;
-  }
-
-  .search-contact-btn:hover .search-contact-text {
-    color: #ffffff;
-  }
-
-  .search-contact-btn:hover .search-copy-btn-inner {
-    transform: scale(1.2);
-  }
-}
-
-.search-contact-btn:focus-visible {
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85);
-}
-
-.search-contact-btn:focus-visible .search-contact-text {
-  color: #ffffff;
-}
-
-.search-contact-btn:focus-visible .search-copy-btn-inner {
-  transform: scale(1.2);
-}
-
-.search-contact-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.search-contact-icon {
-  color: rgba(255, 255, 255, 0.46);
-  flex-shrink: 0;
-  transition: color 180ms ease;
-}
-
-.search-contact-text {
-  font-size: 13.5px;
-  font-weight: 400;
-  color: rgba(255, 255, 255, 0.82);
-  letter-spacing: 0.005em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: color 180ms ease;
-}
-
-.search-copy-btn-inner {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: transform 700ms cubic-bezier(0.25, 1, 0.5, 1), color 180ms ease;
-}
-
-.search-contact-btn.is-copied .search-contact-text {
-  font-weight: 500;
-  color: #ffffff;
-}
-
-.search-contact-btn.is-copied .search-copy-btn-inner {
-  color: #ffffff;
-}
-
-@media (min-width: 640px) {
-  .search-pulse-header {
-    padding: 15px 24px;
-  }
-
-  .search-pulse-eyebrow,
-  .search-pulse-tag {
-    font-size: 11px;
-  }
-
-  .search-pulse-metrics {
-    padding: 34px 24px;
-  }
-
-  .search-pulse-num {
-    font-size: 44px;
-  }
-
-  .search-pulse-label {
-    font-size: 13px;
-  }
-
-  .search-pulse-divider {
-    height: 58px;
-  }
-
-  .search-contact-btn {
-    padding: 17px 24px;
-  }
-
-  .search-contact-text {
-    font-size: 15px;
-  }
 }
 
 @media (min-width: 640px) {
@@ -4794,233 +4552,14 @@ svg {
 
 @media (hover: hover) {
   .sync-stop-btn:hover .sync-action-btn-inner,
-  .sync-choice-btn:hover .sync-action-btn-inner,
-  .move-action-btn:hover .sync-action-btn-inner {
+  .sync-choice-btn:hover .sync-action-btn-inner {
     transform: scale(1.06);
   }
 }
 
 .sync-stop-btn:focus-visible .sync-action-btn-inner,
-.sync-choice-btn:focus-visible .sync-action-btn-inner,
-.move-action-btn:focus-visible .sync-action-btn-inner {
+.sync-choice-btn:focus-visible .sync-action-btn-inner {
   transform: scale(1.06);
-}
-
-/* =========================================================
-   Domain Migration Poster Card & Modal (pages.dev -> 101movies.cc)
-   ========================================================= */
-
-.move-card {
-  padding: 0;
-  border: none;
-  background: transparent;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-}
-
-.move-card .media-card-meta {
-  width: 100%;
-  min-width: 0;
-}
-
-.move-card-poster {
-  background: radial-gradient(
-      circle at 50% 24%,
-      rgba(255, 255, 255, 0.14) 0%,
-      rgba(255, 255, 255, 0.04) 45%,
-      transparent 76%
-    ),
-    #111111;
-  border-color: rgba(255, 255, 255, 0.22);
-}
-
-.move-card-art {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 10px;
-  text-align: center;
-  transform: scale(1);
-  transition: transform 300ms ease-out;
-}
-
-.move-card:focus .move-card-art {
-  transform: scale(1.05);
-}
-
-.move-card-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px 8px;
-  border-radius: 9999px;
-  background-color: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  line-height: 1.1;
-  white-space: nowrap;
-}
-
-.move-card-brand {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  min-width: 0;
-}
-
-.move-card-domain {
-  color: #ffffff;
-  font-size: 16px;
-  font-size: clamp(13px, 1.35vw, 18px);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.move-card-sub {
-  color: rgba(255, 255, 255, 0.65);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.3;
-  max-width: 100%;
-}
-
-.move-card-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border-radius: 9999px;
-  background-color: #ffffff;
-  color: #000000;
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.move-card-cta-icon {
-  flex-shrink: 0;
-}
-
-@media (min-width: 640px) {
-  .move-card-art {
-    padding: 16px 12px;
-  }
-
-  .move-card-pill {
-    font-size: 10px;
-    padding: 3px 9px;
-  }
-
-  .move-card-sub {
-    font-size: 12px;
-  }
-
-  .move-card-cta {
-    padding: 6px 12px;
-    font-size: 11px;
-  }
-}
-
-.move-modal-body {
-  gap: 14px;
-}
-
-.move-modal-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: rgba(255, 255, 255, 0.85);
-}
-
-.move-modal-tip {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background-color: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  font-size: 12px;
-  line-height: 1.45;
-  color: rgba(255, 255, 255, 0.65);
-}
-
-.move-modal-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.move-action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 44px;
-  padding: 0 16px;
-  border-radius: 9999px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
-  text-decoration: none;
-  cursor: pointer;
-  outline: none;
-  transition: background-color 250ms ease, border-color 250ms ease, color 250ms ease;
-}
-
-.move-action-btn--primary {
-  background-color: #ffffff;
-  border: 1px solid #ffffff;
-  color: #000000;
-  font-weight: 700;
-}
-
-@media (hover: hover) {
-  .move-action-btn--primary:hover {
-    background-color: #f4f4f5;
-  }
-}
-
-.move-action-btn--primary:focus-visible {
-  box-shadow: 0 0 0 2px #121212, 0 0 0 4px rgba(255, 255, 255, 0.85);
-}
-
-.move-action-btn--secondary {
-  background-color: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #ffffff;
-}
-
-@media (hover: hover) {
-  .move-action-btn--secondary:hover {
-    background-color: rgba(255, 255, 255, 0.16);
-    border-color: rgba(255, 255, 255, 0.35);
-  }
-}
-
-.move-action-btn--secondary:focus-visible {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
-}
-
-.move-action-btn .sync-action-btn-inner {
-  gap: 6px;
 }
 
 /* =========================================================
@@ -5040,7 +4579,6 @@ svg {
   .clear-history-btn-inner,
   .sync-btn-inner,
   .search-clear-inner,
-  .search-copy-btn-inner,
   .media-card-remove-icon,
   .back-btn-inner,
   .player-action-btn-inner,
@@ -5086,8 +4624,6 @@ svg {
 
   .media-card-remove:hover .media-card-remove-icon,
   .media-card-remove:focus-visible .media-card-remove-icon,
-  .search-contact-btn:hover .search-copy-btn-inner,
-  .search-contact-btn:focus-visible .search-copy-btn-inner,
   .episodes-popover-action:hover .popover-icon-inner,
   .episodes-popover-action:focus-visible .popover-icon-inner,
   .episodes-popover-close:hover .popover-icon-inner,
@@ -5135,9 +4671,7 @@ svg {
   .sync-stop-btn:hover .sync-action-btn-inner,
   .sync-stop-btn:focus-visible .sync-action-btn-inner,
   .sync-choice-btn:hover .sync-action-btn-inner,
-  .sync-choice-btn:focus-visible .sync-action-btn-inner,
-  .move-action-btn:hover .sync-action-btn-inner,
-  .move-action-btn:focus-visible .sync-action-btn-inner {
+  .sync-choice-btn:focus-visible .sync-action-btn-inner {
     transform: translate3d(0, 0, 0) scale(1.06);
   }
 }
@@ -5225,13 +4759,10 @@ html.no-focus-visible .back-btn:focus .back-btn-inner,
 html.no-focus-visible .media-card-poster,
 html.no-focus-visible .media-card-img,
 html.no-focus-visible .media-card-fallback,
-html.no-focus-visible .move-card-art,
 html.no-focus-visible .media-card:hover .media-card-img,
 html.no-focus-visible .media-card:focus .media-card-img,
 html.no-focus-visible .media-card:hover .media-card-fallback,
 html.no-focus-visible .media-card:focus .media-card-fallback,
-html.no-focus-visible .move-card:hover .move-card-art,
-html.no-focus-visible .move-card:focus .move-card-art,
 html.no-focus-visible .media-card-gradient,
 html.no-focus-visible .media-card-badge,
 html.no-focus-visible .media-card-remove {
@@ -5247,7 +4778,6 @@ html.no-focus-visible .page-nav-icon,
 html.no-focus-visible .clear-history-btn-inner,
 html.no-focus-visible .sync-btn-inner,
 html.no-focus-visible .search-clear-inner,
-html.no-focus-visible .search-copy-btn-inner,
 html.no-focus-visible .media-card-remove-icon,
 html.no-focus-visible .player-action-btn-inner,
 html.no-focus-visible .server-pill-inner,
@@ -5296,14 +4826,10 @@ html.no-focus-visible .clear-history-btn:focus {
 html.no-focus-visible .sync-btn:focus,
 html.no-focus-visible .sync-modal-close:focus,
 html.no-focus-visible .sync-stop-btn:focus,
-html.no-focus-visible .sync-choice-btn:focus,
-html.no-focus-visible .move-action-btn--secondary:focus {
+html.no-focus-visible .sync-choice-btn:focus {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
 }
 
-html.no-focus-visible .move-action-btn--primary:focus {
-  box-shadow: 0 0 0 2px #121212, 0 0 0 4px rgba(255, 255, 255, 0.85);
-}
 
 html.no-focus-visible .sync-modal-close:focus .sync-modal-close-icon,
 html.no-focus-visible .episodes-popover-action:focus .popover-icon-inner,
@@ -5313,7 +4839,6 @@ html.no-focus-visible .episodes-popover-close:focus .popover-icon-inner {
 
 html.no-focus-visible .sync-stop-btn:focus .sync-action-btn-inner,
 html.no-focus-visible .sync-choice-btn:focus .sync-action-btn-inner,
-html.no-focus-visible .move-action-btn:focus .sync-action-btn-inner,
 html.no-focus-visible .sync-btn:focus .sync-btn-inner,
 html.no-focus-visible .clear-history-btn:focus .clear-history-btn-inner {
   transform: scale(1.06);
@@ -5501,26 +5026,6 @@ html.ios-standalone .modal-backdrop {
     margin-left: 8px;
   }
 
-  .search-pulse-header > * + * {
-    margin-left: 12px;
-  }
-
-  .search-pulse-eyebrow > * + * {
-    margin-left: 8px;
-  }
-
-  .search-pulse-stat > * + * {
-    margin-top: 6px;
-  }
-
-  .search-contact-main > * + * {
-    margin-left: 10px;
-  }
-
-  .search-contact-btn > * + * {
-    margin-left: 12px;
-  }
-
   .top-bar-right > * + * {
     margin-left: 6px;
   }
@@ -5575,23 +5080,6 @@ html.ios-standalone .modal-backdrop {
 
   .sync-choices-row > * + * {
     margin-left: 8px;
-  }
-
-  .move-card-brand > * + * {
-    margin-top: 4px;
-  }
-
-  .move-card-cta > * + *,
-  .move-action-btn .sync-action-btn-inner > * + * {
-    margin-left: 6px;
-  }
-
-  .move-modal-body > * + * {
-    margin-top: 14px;
-  }
-
-  .move-modal-actions > * + * {
-    margin-top: 8px;
   }
 
   .media-card > * + *,
@@ -5817,12 +5305,16 @@ html.ios-standalone .modal-backdrop {
 
 .home-region {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 8px 4vw 0;
   font-size: 0.9rem;
 }
+.home-region label { display: flex; align-items: center; }
 .home-region select {
+  margin-left: 6px;
+  max-width: 40vw;
   color: inherit;
   background: #191919;
   border: 1px solid #555;

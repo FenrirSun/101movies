@@ -159,6 +159,7 @@ export interface VodSite {
 }
 
 export interface VodEpisode {
+  proxyAuth?: string;
   name: string;
   url: string;
 }

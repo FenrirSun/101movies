@@ -11,9 +11,3 @@ database_id = "9d6b0d02-459f-4579-a37b-4df5fa0301ec"
 [[kv_namespaces]]
 binding = "VOD_SITES_KV"
 id = "e95327bafed94b8ea4e03259a1416b55"
-
-# 启用视频源 KV 热更新时，请在 Cloudflare 创建 KV 命名空间并取消下方注释（填入你自己的 id），
-# 或者直接在 Cloudflare Pages 控制台 Settings -> Bindings 中添加名为 VOD_SITES_KV 的 KV 绑定。
-# [[kv_namespaces]]
-# binding = "VOD_SITES_KV"
-# id = "your_kv_namespace_id"

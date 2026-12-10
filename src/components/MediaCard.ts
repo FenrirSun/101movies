@@ -1,4 +1,4 @@
-import { api } from "../api";
+import { api, shouldSaveData } from "../api";
 import { isZh, t } from "../i18n";
 import { icons } from "../icons";
 import type { MediaItem } from "../types";
@@ -77,8 +77,7 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
     img.decoding = "async";
     img.referrerPolicy = "no-referrer";
     img.className = "media-card-img";
-    // NOTE: Grids are fixed-viewport paginated (above the fold). Keep loading eager with
-    // fetchpriority="high" on row 1 for LCP, and keep w500 in srcset for 4K TVs & 3x Retina phones.
+    if (!isPriority) img.loading = "lazy";
     if (isPriority) {
       img.setAttribute("fetchpriority", "high");
     }
@@ -182,7 +181,7 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
   let intentTimer: ReturnType<typeof setTimeout> | null = null;
 
   const schedulePrefetch = () => {
-    if (signal?.aborted) return;
+    if (signal?.aborted || shouldSaveData()) return;
     if (intentTimer !== null) clearTimeout(intentTimer);
     intentTimer = setTimeout(() => {
       intentTimer = null;
@@ -203,7 +202,7 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
   card.addEventListener(
     "pointerdown",
     (e: PointerEvent) => {
-      if (e.pointerType === "touch" || e.button !== 0) return;
+      if (e.pointerType === "touch" || e.button !== 0 || shouldSaveData()) return;
       if ((e.target as HTMLElement | null)?.closest?.(".media-card-remove")) {
         return;
       }

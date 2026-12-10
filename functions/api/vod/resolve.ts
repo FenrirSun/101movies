@@ -1,6 +1,7 @@
+import { authorizeStreams, getVodProxySigningSecret } from "../../_shared/vodProxySign";
 import { getTmdbKey } from "../../_shared/tmdb";
 import {
-  loadVodSitesWithKv,
+  getVodConfigVersion,
   resolveStreamsForMedia,
 } from "../../_shared/tvboxService";
 
@@ -9,7 +10,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const typeParam = url.searchParams.get("type");
   const type: "tv" | "movie" = typeParam === "tv" ? "tv" : "movie";
   const tmdbId = (url.searchParams.get("id") || "").trim();
-  if (!/^\d+$/.test(tmdbId)) {
+  if (!/^\d{1,12}$/.test(tmdbId)) {
     return Response.json(
       { error: "Invalid TMDB id" },
       { status: 400, headers: { "Cache-Control": "no-store" } }
@@ -22,6 +23,9 @@ export const onRequestGet: PagesFunction = async (context) => {
     Number.isFinite(parsedSeason) && parsedSeason > 0 ? parsedSeason : undefined;
   const rawMode = url.searchParams.get("raw") === "1";
   const disabledStr = url.searchParams.get("disabled") || "";
+  if ((customKeyword?.length || 0) > 100 || disabledStr.length > 1024) {
+    return Response.json({ error: "Invalid filters" }, { status: 400 });
+  }
   const disabledSiteIds = disabledStr
     ? disabledStr
         .split(",")
@@ -29,8 +33,9 @@ export const onRequestGet: PagesFunction = async (context) => {
         .filter(Boolean)
     : [];
 
-  await loadVodSitesWithKv(context.env as Record<string, any>);
   const apiKey = getTmdbKey(context.env);
+  const env = context.env as Record<string, any>;
+  const catalogDb = env.CATALOG_DB || (env.VOD_CATALOG_ENABLED === "1" ? env.DB : undefined);
 
   try {
     const resolved = await resolveStreamsForMedia({
@@ -41,33 +46,17 @@ export const onRequestGet: PagesFunction = async (context) => {
       tmdbApiKey: apiKey,
       seasonNumber,
       rawMode,
-      catalogDb: (context.env as any)?.CATALOG_DB,
+      bypassCache: url.searchParams.has("_r"),
+      catalogDb,
       waitUntil: (promise) => context.waitUntil(promise),
     });
     const hasSources = Array.isArray(resolved?.sources) && resolved.sources.length > 0;
-    const isPastMovie =
-      type === "movie" &&
-      resolved?.releaseYear &&
-      /^(19|20)\d{2}$/.test(resolved.releaseYear) &&
-      Number(resolved.releaseYear) < new Date().getUTCFullYear();
-    const cacheControl = rawMode
-      ? resolved?.hadTransientErrors
-        ? "no-store"
-        : hasSources
-        ? "public, max-age=300, s-maxage=600"
-        : "public, max-age=0, s-maxage=60"
-      : resolved?.hadTransientErrors
-      ? "no-store"
-      : !hasSources
-      ? "public, max-age=0, s-maxage=60"
-      : resolved.isOngoing
-      ? "public, max-age=600, s-maxage=1800, stale-while-revalidate=7200"
-      : isPastMovie
-      ? "public, max-age=3600, s-maxage=43200, stale-while-revalidate=86400"
-      : "public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400";
-    return Response.json(resolved, {
+    const edgeTtl = !hasSources ? 30 : rawMode || resolved.isOngoing || seasonNumber ? 300 : 900;
+    const cacheControl = resolved.hadTransientErrors ? "no-store" : "public, max-age=0, s-maxage=" + edgeTtl;
+    return Response.json(await authorizeStreams(resolved, getVodProxySigningSecret(env)), {
       headers: {
         "Cache-Control": cacheControl,
+        "X-Vod-Version": getVodConfigVersion(),
       },
     });
   } catch (err: any) {

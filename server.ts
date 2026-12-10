@@ -14,7 +14,7 @@ import {
   fetchTrendingRegion,
   resolveTmdbGenre,
 } from "./functions/_shared/tmdb";
-import { searchTmdbWithVodAvailability } from "./functions/_shared/tmdbSearch";
+import { searchTmdb } from "./functions/_shared/tmdbSearch";
 import {
   fetchDanmuForMedia,
   getDanmuApiUrl,
@@ -22,16 +22,16 @@ import {
 import {
   handleCreateSyncCode,
   handleGetSyncState,
+  readSyncCredential,
   handlePairSyncCode,
   handleUpdateSyncState,
 } from "./functions/_shared/syncService";
 import {
   handleVodProxyRequest,
-  isBlockedSegmentPath,
-  validateProxyTargetUrl,
 } from "./functions/_shared/vodProxy";
 import {
-  createVodProxySigner,
+  authorizeStreams,
+  verifyVodProxySignature,
   getVodProxySigningSecret,
 } from "./functions/_shared/vodProxySign";
 import {
@@ -152,11 +152,13 @@ async function startServer() {
     }
   });
   app.get("/api/tmdb/search", async (req, res) => {
-    const query = (req.query.q as string)?.trim() || "";
-    if (!query || !TMDB_API_KEY) return res.json({ results: [] });
+    const query = String(req.query.q || "").trim();
+    if (query.length > 80) return res.status(400).json({ error: "Query too long" });
+    if (!TMDB_API_KEY) return res.status(503).json({ error: "TMDB unavailable" });
+    if (!query) return res.json({ results: [] });
     try {
-      const verified = await searchTmdbWithVodAvailability(query, TMDB_API_KEY);
-      res.json({ page: 1, results: verified });
+      const results = await searchTmdb(query, TMDB_API_KEY);
+      res.json({ page: 1, results });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: "Failed to fetch from TMDB" });
@@ -265,7 +267,8 @@ async function startServer() {
 
   app.get("/api/sync/state", async (req, res) => {
     try {
-      const groupId = String(req.query.groupId || "");
+      const groupId = readSyncCredential(req.get("Authorization"));
+      if (!groupId) return res.sendStatus(401);
       const since = req.query.since ? String(req.query.since) : undefined;
       const result = await handleGetSyncState(localSyncEnv, groupId, since);
       res.setHeader("Cache-Control", "no-store");
@@ -279,7 +282,9 @@ async function startServer() {
 
   app.post("/api/sync/state", async (req, res) => {
     try {
-      const result = await handleUpdateSyncState(localSyncEnv, req.body);
+      const groupId = readSyncCredential(req.get("Authorization"));
+      if (!groupId) return res.sendStatus(401);
+      const result = await handleUpdateSyncState(localSyncEnv, { ...req.body, groupId });
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
@@ -361,8 +366,9 @@ async function startServer() {
         tmdbApiKey: TMDB_API_KEY,
         seasonNumber,
         rawMode,
+        bypassCache: req.query._r !== undefined,
       });
-      res.json(resolved);
+      res.json(await authorizeStreams(resolved, getVodProxySigningSecret(process.env)));
     } catch (err) {
       console.error("Failed to resolve VOD streams:", err);
       res.status(500).json({ error: "Failed to resolve VOD streams" });
@@ -379,27 +385,8 @@ async function startServer() {
     const mode = "manifest";
     const signingSecret = getVodProxySigningSecret(process.env);
 
-    if (req.query.sign === "1") {
-      const validation = validateProxyTargetUrl(targetUrl);
-      if ("reason" in validation) {
-        return res
-          .status(400)
-          .set("Cache-Control", "no-store")
-          .json({ error: validation.reason });
-      }
-      if (isBlockedSegmentPath(validation.url.pathname.toLowerCase())) {
-        return res
-          .status(403)
-          .set("Cache-Control", "no-store")
-          .json({ error: "Segment proxying disabled" });
-      }
-      const signer = await createVodProxySigner(signingSecret);
-      const signedUrl = signer
-        ? await signer.signExactUrl(targetUrl, mode)
-        : `/api/vod/proxy?mode=${mode}&url=${encodeURIComponent(targetUrl)}`;
-      return res
-        .set("Cache-Control", "no-store")
-        .json({ url: signedUrl, exp: signer?.exp ?? 0 });
+    if (!await verifyVodProxySignature(new URL(req.originalUrl, reqOrigin), signingSecret, true)) {
+      return res.status(403).set("Cache-Control", "no-store").json({ error: "Invalid signature" });
     }
 
     const proxyRes = await handleVodProxyRequest({

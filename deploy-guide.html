@@ -748,6 +748,16 @@ git push -u origin main</code></pre>
                 <td>粘贴你的 32 位 TMDB v3 API Key（负责片单、海报、简介与中英文搜索匹配）</td>
               </tr>
               <tr>
+                <td><code>VOD_PROXY_SECRET</code></td>
+                <td><span class="tag-req">代理必填</span></td>
+                <td>设置为 Secret。使用独立随机值，至少 32 个字符。未正确设置时代理关闭，部分线路可能无法播放。不要复用 TMDB 密钥，也不要加 VITE_ 前缀。</td>
+              </tr>
+              <tr>
+                <td><code>VOD_CATALOG_ENABLED</code></td>
+                <td><span class="tag-opt">可选</span></td>
+                <td>在现有 DB 建表后设置普通变量为 <code>1</code>，启用按需建立的资源索引。</td>
+              </tr>
+              <tr>
                 <td><code>VOD_SITES_JSON</code></td>
                 <td><span class="tag-opt">可选兜底</span></td>
                 <td>KV 正常时优先读取 KV；若希望在 KV 异常时有兜底源，可填 1~2 个备用源 JSON 数组</td>
@@ -761,10 +771,22 @@ git push -u origin main</code></pre>
           </table>
         </div>
 
+        <p>在本地终端生成代理密钥，将输出的 64 位字符串仅保存至 Secret。</p>
+        <pre><code>node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"</code></pre>
+        <h4>可选的影视资源索引</h4>
+        <ol>
+          <li>进入 D1 → <code>101movies-sync</code> → Console，执行仓库中的 <a href="docs/vod-catalog.sql">docs/vod-catalog.sql</a>。此操作只新增 <code>vod_catalog</code> 表，保留原有同步记录。</li>
+          <li>在 Pages 生产环境设置 <code>VOD_CATALOG_ENABLED=1</code>，部署新代码。无需单独创建数据库或配置定时任务。</li>
+          <li>打开几部影片，等待成功匹配播放源。缓存未命中时，系统将匹配到的资源 ID 写入索引。24 小时内至少有 3 个当前源命中时优先按 ID 查询，失败时回退到片名搜索。该索引不保存播放链接或用户信息。</li>
+          <li>在 Console 用下方查询检查写入。要关闭索引，移除上述开关并重新部署即可。</li>
+        </ol>
+        <pre><code>SELECT media_type, tmdb_id, datetime(updated_at/1000, 'unixepoch') AS updated_utc
+FROM vod_catalog ORDER BY updated_at DESC LIMIT 10;</code></pre>
+
         <h3>3.3 确认 Bindings 绑定并重新部署</h3>
         <ol>
           <li>在项目 <strong>Settings → Bindings</strong> 确认 <code>DB</code>（D1）与 <code>VOD_SITES_KV</code>（KV）已绑定（如未自动显示，可在此手动添加同名绑定）。</li>
-          <li>切换到 <strong>Deployments</strong> 标签页，点击最新记录右侧的 <code>...</code> → <strong>Retry deployment</strong>，让刚填写的 <code>TMDB_API_KEY</code> 正式生效。</li>
+          <li>切换到 <strong>Deployments</strong> 标签页，点击最新记录右侧的 <code>...</code> → <strong>Retry deployment</strong>，让环境变量生效。更新已有项目时请部署包含新代码的版本，并刷新旧标签页以使用新的同步和代理请求格式。</li>
           <li><strong>（强烈推荐）绑定自定义域名</strong>：在 <strong>Custom domains → Set up a custom domain</strong> 绑定你托管在 Cloudflare 的子域名（如 <code>tv.yourdomain.com</code>），会自动签发免费 HTTPS，国内直连比默认 <code>*.pages.dev</code> 稳定得多。</li>
         </ol>
 
@@ -791,7 +813,7 @@ git push -u origin main</code></pre>
           <h2>在 GitHub 配置定时视频源巡检与 KV 热更新</h2>
         </div>
 
-        <p>工程中已集成 <code>scripts/check-vod-sources.mjs</code> 和 <code>.github/workflows/update-vod-sources.yml</code>。它每 <strong>6 小时</strong>自动拉取候选源列表，按 101Movies 规范逐一校验（包含 MacCMS JSON 格式、<code>.m3u8/.mp4</code> 直链与 <code>wd=</code> 搜索能力），择优取最快的前 10 个写入 Cloudflare KV。</p>
+        <p>工程中已集成 <code>scripts/check-vod-sources.mjs</code> 和 <code>.github/workflows/update-vod-sources.yml</code>。它每 <strong>6 小时</strong>自动拉取候选源列表，按 101Movies 规范逐一校验（包含 MacCMS JSON 格式、<code>.m3u8/.mp4</code> 直链与 <code>wd=</code> 搜索能力），按覆盖率、健康记录及延迟等排序，默认选取前 10 个写入 Cloudflare KV。</p>
 
         <h3>4.1 在 GitHub 添加 Repository Secrets</h3>
         <p>进入你的 GitHub 仓库 → <strong>Settings → Secrets and variables → Actions → Secrets → New repository secret</strong>，添加以下 4 个密钥：</p>
@@ -833,7 +855,7 @@ git push -u origin main</code></pre>
 
         <div class="callout tip">
           <strong>✅ 热更新生效机制</strong>
-          脚本写入 KV（Key 为 <code>vod_sites_json</code>，报告在 <code>vod_sites_report</code>）后，线上 Cloudflare Pages <strong>最多 5 分钟内自动热加载</strong>新源列表，全程无需重部署。若某次网络异常导致可用源数低于安全阈值（默认 1），脚本会自动拒绝覆盖 KV 以保护线上不断服。
+          脚本写入 KV（Key 为 <code>vod_sites_json</code>，报告在 <code>vod_sites_report</code>）后，Pages 在需要查源时自动读取配置，实例缓存 2 分钟，另需考虑 KV 的传播时间，无需重新部署。读取异常或配置无效时保留上一次有效配置，冷启动时尝试备份键 <code>vod_sites_backup</code> 和环境变量 <code>VOD_SITES_JSON</code>。若某次网络异常导致可用源数低于安全阈值（默认 1），脚本会自动拒绝覆盖 KV 以保护线上不断服。
         </div>
 
         <ul class="checklist">
@@ -917,7 +939,7 @@ git push -u origin main</code></pre>
             <tbody>
               <tr>
                 <td><strong>首页空白 / 搜不到任何片</strong></td>
-                <td>① 检查 Pages 的 <code>TMDB_API_KEY</code> 是否填了 32 位 v3 Key（而非超长 Read Access Token）且修改后执行过 <strong>Retry deployment</strong>；② 检查 KV 中 <code>vod_sites_json</code> 是否已有数据（无可用源时首页过滤会返回空）。</td>
+                <td>① 检查 Pages 的 <code>TMDB_API_KEY</code> 是否填了 32 位 v3 Key（而非超长 Read Access Token）且修改后执行过 <strong>Retry deployment</strong>；② 搜索和首页筛选不依赖视频源。若片单正常但无法播放，请检查 KV 的 <code>vod_sites_json</code> 和 Pages 的 <code>VOD_PROXY_SECRET</code>。</td>
               </tr>
               <tr>
                 <td><strong>点开同步提示不可用 / 500</strong></td>
@@ -937,7 +959,7 @@ git push -u origin main</code></pre>
               </tr>
               <tr>
                 <td><strong>防额度被刷 / 隐私保护</strong></td>
-                <td>Cloudflare Pages Functions 免费版每日限 10 万次请求，KV 免费版每日限 10 万次读（已做 5 分钟内存缓存）。请勿把你的访问域名公开传播，避免被他人消耗免费额度。</td>
+                <td>Cloudflare Pages Functions 免费版每日限 10 万次请求，KV 免费版每日限 10 万次读（有效配置在实例内缓存 2 分钟）。请勿把你的访问域名公开传播，避免被他人消耗免费额度。</td>
               </tr>
             </tbody>
           </table>

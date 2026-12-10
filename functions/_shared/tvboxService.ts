@@ -8,6 +8,7 @@ import {
   generateZhTitleVariants,
   getAllVodSites,
   getFastProbeVodSites,
+  getVodConfigVersion,
   hasPlayableStreamWithoutParsing,
   isIncompatibleTvSpinOffOrAdaptation,
   isIncompatibleVodCategory,
@@ -18,18 +19,10 @@ import {
   setBoundedCache,
   stripYearSuffix,
   toSimplifiedChinese,
-  type CatalogResolveHooks,
   type PreparedTargetTitle,
 } from "../../src/server/tvboxService.js";
 import type { VodSite } from "../../src/types.js";
-import {
-  fetchSiteBatchesByIds,
-  isCatalogReady,
-  queryCatalogForAvailability,
-  queryCatalogForResolve,
-  upsertCatalogItems,
-  type CatalogDbLike,
-} from "./vodCatalog.js";
+import { createCatalogHooks, type CatalogDbLike } from "./vodCatalog.js";
 
 // Re-export everything from the original tvboxService
 export * from "../../src/server/tvboxService.js";
@@ -40,69 +33,31 @@ interface KvNamespaceLike {
 }
 
 const KV_VOD_SITES_DEFAULT_KEY = "vod_sites_json";
-const KV_VOD_SITES_TTL_MS = 5 * 60 * 1000;
+const KV_VOD_SITES_TTL_MS = 2 * 60 * 1000;
 const KV_VOD_SITES_RETRY_MS = 30 * 1000;
-
 let kvCacheExpiresAt = 0;
-let kvLoadedSuccessfully = false;
-let inflightKvLoad: Promise<VodSite[]> | null = null;
+let lastKvKey = "";
 
-/**
- * 优先从 Cloudflare KV（绑定名 VOD_SITES_KV）热加载视频源配置，带 5 分钟内存缓存；
- * 若未绑定 KV 或 KV 为空/读取异常，自动回退到 VOD_SITES_JSON 环境变量。
- */
-export async function loadVodSitesWithKv(
-  env?: Record<string, any>
-): Promise<VodSite[]> {
+// Never share pending KV I/O across Workers requests. Commit only validated snapshots.
+export async function loadVodSitesWithKv(env?: Record<string, any>): Promise<VodSite[]> {
   const kv = env?.VOD_SITES_KV as KvNamespaceLike | undefined;
-  if (!kv || typeof kv.get !== "function") {
-    return configureVodSitesFromEnv(env);
-  }
-
-  const now = Date.now();
-  if (now < kvCacheExpiresAt) {
-    if (kvLoadedSuccessfully) {
-      return getAllVodSites();
-    }
-    return configureVodSitesFromEnv(env);
-  }
-
-  if (inflightKvLoad) {
-    return inflightKvLoad;
-  }
-
-  const kvKey =
-    typeof env?.VOD_SITES_KV_KEY === "string" && env.VOD_SITES_KV_KEY.trim()
-      ? env.VOD_SITES_KV_KEY.trim()
-      : KV_VOD_SITES_DEFAULT_KEY;
-
-  inflightKvLoad = (async () => {
+  if (!kv?.get) return configureVodSitesFromEnv(env);
+  const key = String(env?.VOD_SITES_KV_KEY || "").trim() || KV_VOD_SITES_DEFAULT_KEY;
+  if (lastKvKey === key && Date.now() < kvCacheExpiresAt) return getAllVodSites();
+  const load = async (name: string) => {
     try {
-      const raw = await kv.get(kvKey, "text");
-      if (raw && configureVodSitesFromRaw(raw)) {
-        kvLoadedSuccessfully = true;
-        kvCacheExpiresAt = Date.now() + KV_VOD_SITES_TTL_MS;
-        return getAllVodSites();
-      }
-      // KV 为空或格式非法时，保留旧的有效 KV 配置或回退到环境变量
-      kvCacheExpiresAt = Date.now() + KV_VOD_SITES_RETRY_MS;
-      if (kvLoadedSuccessfully && getAllVodSites().length > 0) {
-        return getAllVodSites();
-      }
-      kvLoadedSuccessfully = false;
-      return configureVodSitesFromEnv(env);
-    } catch {
-      kvCacheExpiresAt = Date.now() + KV_VOD_SITES_RETRY_MS;
-      if (kvLoadedSuccessfully && getAllVodSites().length > 0) {
-        return getAllVodSites();
-      }
-      return configureVodSitesFromEnv(env);
-    } finally {
-      inflightKvLoad = null;
-    }
-  })();
-
-  return inflightKvLoad;
+      const raw = await kv.get(name, "text");
+      return !!raw && configureVodSitesFromRaw(raw);
+    } catch { return false; }
+  };
+  const loaded = await load(key);
+  if (!loaded && getVodConfigVersion() === "empty") {
+    const backup = (key === KV_VOD_SITES_DEFAULT_KEY ? "vod_sites" : key) + "_backup";
+    if (!await load(backup)) configureVodSitesFromEnv(env);
+  }
+  lastKvKey = key;
+  kvCacheExpiresAt = Date.now() + (loaded ? KV_VOD_SITES_TTL_MS : KV_VOD_SITES_RETRY_MS);
+  return getAllVodSites();
 }
 
 function consumeBudget(tracker: { used: number; max: number }): boolean {
@@ -522,20 +477,12 @@ export async function resolveStreamsForMedia(params: {
   tmdbApiKey?: string;
   seasonNumber?: number;
   rawMode?: boolean;
+  bypassCache?: boolean;
   catalogDb?: CatalogDbLike;
   waitUntil?: (promise: Promise<unknown>) => void;
 }) {
   const { catalogDb, waitUntil, ...rest } = params;
-  const catalogHooks: CatalogResolveHooks | undefined = catalogDb
-    ? {
-        isReady: () => isCatalogReady(catalogDb),
-        queryIds: (qParams) => queryCatalogForResolve(catalogDb, qParams),
-        fetchBatchesByIds: (sites, idsBySite, timeoutMs) =>
-          fetchSiteBatchesByIds(sites, idsBySite, timeoutMs),
-        upsertItems: (siteId, rawItems) =>
-          upsertCatalogItems(catalogDb, siteId, rawItems),
-      }
-    : undefined;
+  const catalogHooks = catalogDb ? createCatalogHooks(catalogDb, params.type, params.tmdbId) : undefined;
   return resolveStreamsForMediaBase({
     ...rest,
     catalogHooks,
@@ -567,22 +514,6 @@ export async function checkMediaHasPlayableStreams(
   const ctx = await prepareProbeContext(0, item, defaultType, tmdbApiKey, tracker);
   if (!ctx) {
     return { available: false };
-  }
-
-  if (catalogDb && (await isCatalogReady(catalogDb))) {
-    const enabledSiteIds = new Set(
-      getAllVodSites()
-        .filter((s) => s.enabled !== false)
-        .map((s) => s.id)
-    );
-    const hits = await queryCatalogForAvailability(
-      catalogDb,
-      [ctx],
-      enabledSiteIds
-    );
-    const available = hits.has(ctx.idx);
-    storeAvailabilityCache(ctx.availKey, available, ctx.primaryZhTitle);
-    return { available, primaryZhTitle: ctx.primaryZhTitle };
   }
 
   const fastProbeSites = getFastProbeVodSites();
@@ -652,9 +583,8 @@ export async function filterItemsByServerAvailability(
   catalogDb?: CatalogDbLike
 ): Promise<any[]> {
   if (!Array.isArray(items) || items.length === 0) return [];
-  const catalogReady = Boolean(catalogDb && (await isCatalogReady(catalogDb)));
   const fastProbeSites = getFastProbeVodSites();
-  if (!catalogReady && fastProbeSites.length === 0) return [];
+  if (fastProbeSites.length === 0) return [];
 
   const results: (any | null)[] = new Array(items.length).fill(null);
   // Strict Cloudflare subrequest budget: max 32 out of 50 (reserving room for TMDB & redirects)
@@ -716,28 +646,6 @@ export async function filterItemsByServerAvailability(
   );
 
   preparedContexts.sort((a, b) => a.idx - b.idx);
-
-  if (catalogReady && catalogDb) {
-    const enabledSiteIds = new Set(
-      getAllVodSites()
-        .filter((s) => s.enabled !== false)
-        .map((s) => s.id)
-    );
-    const hitIndices = await queryCatalogForAvailability(
-      catalogDb,
-      preparedContexts,
-      enabledSiteIds
-    );
-    for (const ctx of preparedContexts) {
-      if (hitIndices.has(ctx.idx)) {
-        results[ctx.idx] = applyAvailabilityTitle(ctx.item, ctx.primaryZhTitle);
-        storeAvailabilityCache(ctx.availKey, true, ctx.primaryZhTitle);
-      } else {
-        storeAvailabilityCache(ctx.availKey, false, ctx.primaryZhTitle);
-      }
-    }
-    return results.filter(Boolean).slice(0, maxAvailableItems);
-  }
 
   const pass1Site = fastProbeSites[0];
   const pass2Site = fastProbeSites[1];

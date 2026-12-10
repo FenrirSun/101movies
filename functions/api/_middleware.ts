@@ -7,18 +7,33 @@ import {
   isOgApiPath,
   isVodProxyApiPath,
 } from "../_shared/apiGuard";
-import { loadVodSitesWithKv } from "../_shared/tvboxService";
-import {
-  canFallbackToVodProxySignature,
-  getVodProxySigningSecret,
-  verifyVodProxySignature,
-} from "../_shared/vodProxySign";
+import { getVodConfigVersion, loadVodSitesWithKv } from "../_shared/tvboxService";
+import { canFallbackToVodProxySignature, getVodProxySigningSecret } from "../_shared/vodProxySign";
 
-const EDGE_CACHE_VERSION = "v8";
+// Per-isolate burst protection. No user identifiers are persisted.
+const windows = new Map<string, { until: number; count: number }>();
+function exceedsBurst(request: Request, path: string): boolean {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip) return false;
+  const limit = path === "/api/vod/proxy" ? 180 : path === "/api/vod/resolve" ? 40
+    : path === "/api/tmdb/search" ? 90 : path === "/api/sync/state" ? 120 : 0;
+  if (!limit) return false;
+  const key = path + ":" + ip;
+  const now = Date.now();
+  let bucket = windows.get(key);
+  if (!bucket || now >= bucket.until) {
+    bucket = { until: now + 60_000, count: 0 };
+    if (windows.size >= 2048) windows.delete(windows.keys().next().value!);
+    windows.set(key, bucket);
+  }
+  return ++bucket.count > limit;
+}
+
+const EDGE_CACHE_VERSION = "v9";
 const REVALIDATION_LOCK_TTL_MS = 20_000;
 const inflightRevalidations = new Map<string, number>();
 
-function normalizeCacheKeyUrl(url: URL): string {
+async function normalizeCacheKeyUrl(url: URL, env: Record<string, any>): Promise<string> {
   const normalized = new URL(
     `https://api-cache.101movies.internal${url.pathname}`
   );
@@ -38,6 +53,17 @@ function normalizeCacheKeyUrl(url: URL): string {
     );
   for (const [k, v] of sortedParams) {
     normalized.searchParams.append(k, v);
+  }
+  if (url.pathname === "/api/vod/resolve" || url.pathname.startsWith("/api/tmdb/trending/")) {
+    normalized.searchParams.set("__sites", getVodConfigVersion());
+  }
+  // Rotating or enabling the signing key must invalidate cached proxy grants.
+  if (url.pathname === "/api/vod/resolve") {
+    const secret = getVodProxySigningSecret(env);
+    const digest = secret && await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+    normalized.searchParams.set("__signer", digest
+      ? Array.from(new Uint8Array(digest, 0, 12), b => b.toString(16).padStart(2, "0")).join("")
+      : "off");
   }
   return normalized.toString();
 }
@@ -122,41 +148,19 @@ export const onRequest: PagesFunction = async (context) => {
   if (!isOg) {
     const requireSignal = isVodProxy || !isLocalDevHost(url);
     const guard = evaluateSameOriginGuard(context.request, url, requireSignal);
-    if (!guard.allowed) {
-      let signedVodAllowed = false;
-      if (
-        isVodProxy &&
-        context.request.method === "GET" &&
-        url.searchParams.get("sign") !== "1" &&
-        canFallbackToVodProxySignature(context.request, url, isAllowedOrigin)
-      ) {
-        const signingSecret = getVodProxySigningSecret(
-          context.env as Record<string, any>
-        );
-        signedVodAllowed = await verifyVodProxySignature(
-          url,
-          signingSecret,
-          true
-        );
-      }
-      if (!signedVodAllowed) {
-        return buildForbiddenResponse(
-          url,
-          isVodProxy ? "guard-forbidden" : undefined
-        );
-      }
-    } else {
-      allowedCorsOrigin = guard.corsOrigin;
+    // Native HLS clients may omit browser headers. The proxy handler always checks HMAC.
+    const nativeProxy = isVodProxy && context.request.method === "GET" &&
+      canFallbackToVodProxySignature(context.request, url, isAllowedOrigin);
+    if (!guard.allowed && !nativeProxy) {
+      return buildForbiddenResponse(url, isVodProxy ? "guard-forbidden" : undefined);
     }
-    if (isVodProxy) {
-      ((context.data as Record<string, unknown>) ||= {}).vodProxyAuth = {
-        allowedCorsOrigin,
-        verified: true,
-      };
+    if (guard.allowed) allowedCorsOrigin = guard.corsOrigin;
+    if (exceedsBurst(context.request, url.pathname)) {
+      return Response.json({ error: "Too many requests" }, {
+        status: 429, headers: { "Retry-After": "60", "Cache-Control": "no-store", "X-Rate-Limit": "burst" },
+      });
     }
   }
-
-  await loadVodSitesWithKv(context.env as Record<string, any>);
 
   if (context.request.method === "OPTIONS") {
     const optHeaders = new Headers({
@@ -172,6 +176,9 @@ export const onRequest: PagesFunction = async (context) => {
   }
 
   const isGet = context.request.method === "GET";
+  if (isGet && (url.pathname === "/api/vod/resolve" || url.pathname.startsWith("/api/tmdb/trending/"))) {
+    await loadVodSitesWithKv(context.env as Record<string, any>);
+  }
   const isCacheableApiGet =
     isGet &&
     !isVodProxy &&
@@ -180,7 +187,7 @@ export const onRequest: PagesFunction = async (context) => {
 
   const bypassCacheRead = url.searchParams.has("_r");
   const cache = typeof caches !== "undefined" ? (caches as any).default : null;
-  const cacheUrl = isCacheableApiGet ? normalizeCacheKeyUrl(url) : "";
+  const cacheUrl = isCacheableApiGet ? await normalizeCacheKeyUrl(url, context.env) : "";
   const cacheKey = isCacheableApiGet
     ? new Request(cacheUrl, { method: "GET" })
     : null;

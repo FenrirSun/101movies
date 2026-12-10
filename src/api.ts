@@ -1,5 +1,4 @@
 import { isZh } from "./i18n";
-import { toSimplifiedChinese } from "./zhSimp";
 import {
   DanmakuResponse,
   MediaItem,
@@ -9,9 +8,7 @@ import {
   resolveGenreId,
 } from "./types";
 
-const REMOTE_API_ORIGIN = "https://101movies.pages.dev";
 const BACKUP_UNTIL_KEY = "api_backup_until";
-const BACKUP_ORIGIN_OVERRIDE_KEY = "backup_api_origin";
 const BACKUP_FAILOVER_TTL_MS = 30 * 60 * 1000;
 const MIN_BACKUP_FAILOVER_TTL_MS = 2 * 60 * 1000;
 const TMDB_PRIMARY_TIMEOUT_MS = 8_000;
@@ -24,7 +21,7 @@ declare const __VOD_API_VERSION__: string | undefined;
 const VOD_API_VERSION =
   typeof __VOD_API_VERSION__ === "string" && __VOD_API_VERSION__
     ? __VOD_API_VERSION__
-    : "15";
+    : "16";
 
 declare const __TMDB_DETAILS_VERSION__: string | undefined;
 const TMDB_DETAILS_VERSION =
@@ -53,6 +50,7 @@ function clearLegacyPersistentCache(
 if (typeof window !== "undefined") {
   try {
     clearLegacyPersistentCache(window.localStorage, "api_cache_v6:");
+    clearLegacyPersistentCache(window.localStorage, API_LS_PREFIX + "/api/vod/resolve");
     clearLegacyPersistentCache(window.sessionStorage, "api_search_v6:");
   } catch {}
 }
@@ -63,8 +61,7 @@ const TRENDING_TTL_MS = 3 * 60 * 60 * 1000;
 const RANKINGS_TTL_MS = 6 * 60 * 60 * 1000;
 const PAST_RANKINGS_TTL_MS = 24 * 60 * 60 * 1000;
 const DETAILS_TTL_MS = 24 * 60 * 60 * 1000;
-const VOD_RESOLVE_TTL_MS = 3 * 60 * 60 * 1000;
-const ONGOING_VOD_RESOLVE_TTL_MS = 20 * 60 * 1000;
+const VOD_RESOLVE_TTL_MS = 60_000;
 const SEARCH_TTL_MS = 15 * 60 * 1000;
 
 function normalizeOrigin(raw: string): string {
@@ -99,15 +96,6 @@ function isLocalhost(): boolean {
 }
 
 export function getBackupApiOrigin(): string {
-  if (typeof window !== "undefined") {
-    try {
-      const override = window.localStorage?.getItem(BACKUP_ORIGIN_OVERRIDE_KEY);
-      if (override) {
-        const normalized = normalizeOrigin(override);
-        if (normalized) return normalized;
-      }
-    } catch {}
-  }
   return ENV_BACKUP_API_ORIGIN;
 }
 
@@ -181,73 +169,21 @@ export function deactivateBackupApi(): void {
   }
 }
 
-export function getBackupVodProxyUrl(
-  targetUrl: string,
-  _mode: "full" | "manifest" = "manifest"
-): string | null {
-  if (isLocalhost()) return null;
-  const backupOrigin = getBackupApiOrigin();
-  if (!backupOrigin) return null;
-  return `${backupOrigin}/api/vod/proxy?mode=manifest&url=${encodeURIComponent(
-    targetUrl
-  )}`;
+function signedProxyPath(targetUrl: string, auth?: string): string | null {
+  if (!auth || !/^exp=\d+&sig=[\w-]+$/.test(auth)) return null;
+  return "/api/vod/proxy?mode=manifest&url=" + encodeURIComponent(targetUrl) + "&" + auth;
 }
 
-export function buildVodProxyUrl(
-  targetUrl: string,
-  _mode: "full" | "manifest" = "manifest"
-): string {
-  if (isBackupApiActive()) {
-    const backupProxyUrl = getBackupVodProxyUrl(targetUrl, "manifest");
-    if (backupProxyUrl) return backupProxyUrl;
-  }
-  const encoded = encodeURIComponent(targetUrl);
-  return `/api/vod/proxy?mode=manifest&url=${encoded}`;
+export function getBackupVodProxyUrl(targetUrl: string, auth?: string): string | null {
+  const path = signedProxyPath(targetUrl, auth);
+  const origin = getBackupApiOrigin();
+  return path && origin && !isLocalhost() ? origin + path : null;
 }
 
-export async function signVodProxyUrl(
-  proxyUrl: string,
-  signal?: AbortSignal
-): Promise<string> {
-  if (
-    !proxyUrl ||
-    !proxyUrl.includes("/api/vod/proxy") ||
-    /[?&]sig=/.test(proxyUrl)
-  ) {
-    return proxyUrl;
-  }
-
-  const signEndpoint =
-    proxyUrl + (proxyUrl.includes("?") ? "&" : "?") + "sign=1";
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-  try {
-    const fetchPromise = fetch(signEndpoint, signal ? { signal } : undefined);
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutId = setTimeout(() => {
-        reject(new Error("Sign timeout"));
-      }, 4000);
-    });
-    const res = await Promise.race([fetchPromise, timeoutPromise]);
-    if (!res.ok) return proxyUrl;
-    const data = (await res.json()) as { url?: unknown };
-    if (
-      typeof data?.url !== "string" ||
-      !data.url.startsWith("/api/vod/proxy")
-    ) {
-      return proxyUrl;
-    }
-    if (/^https?:\/\//i.test(proxyUrl)) {
-      return `${new URL(proxyUrl).origin}${data.url}`;
-    }
-    return data.url;
-  } catch {
-    return proxyUrl;
-  } finally {
-    if (timeoutId !== undefined) {
-      clearTimeout(timeoutId);
-    }
-  }
+export function buildVodProxyUrl(targetUrl: string, auth?: string): string {
+  const path = signedProxyPath(targetUrl, auth);
+  if (!path) return targetUrl;
+  return isBackupApiActive() ? getBackupVodProxyUrl(targetUrl, auth) || path : path;
 }
 
 function getStorage(kind: "local" | "session"): Storage | null {
@@ -345,7 +281,7 @@ function writePersistentCache<T>(
   const payload = JSON.stringify({ e: Date.now() + ttlMs, d: data });
 
   try {
-    prunePersistentPrefix(storage, prefix, maxEntries - 1);
+    if (storage.length >= maxEntries) prunePersistentPrefix(storage, prefix, maxEntries - 1);
     storage.setItem(fullKey, payload);
   } catch {
     // QuotaExceededError: evict half of our prefix-only cache entries and retry once
@@ -356,7 +292,6 @@ function writePersistentCache<T>(
   }
 }
 
-let localTmdbConfigured: boolean | null = null;
 const TRANSIENT_BACKUP_FAILOVER_TTL_MS = 5 * 60 * 1000;
 let consecutiveTransientPrimaryFailures = 0;
 
@@ -373,6 +308,7 @@ function getDefaultPrimaryTimeoutMs(path: string): number {
 }
 
 export function isHardQuotaOrFailOpenResponse(res: Response): boolean {
+  if (res.headers.get("X-Rate-Limit") === "burst") return false;
   if (res.status === 429) {
     return true;
   }
@@ -565,11 +501,9 @@ interface FetchFallbackOptions {
   failoverOnTimeout?: boolean;
 }
 
-async function fetchJsonWithLocalFallback<T>(
+async function fetchApiJson<T>(
   path: string,
-  isConfiguredPayload: (data: any) => boolean,
   signal?: AbortSignal,
-  canUseRemoteFallback = true,
   fallbackOpts: boolean | FetchFallbackOptions = true
 ): Promise<T> {
   const opts: FetchFallbackOptions =
@@ -583,17 +517,6 @@ async function fetchJsonWithLocalFallback<T>(
   const effectivePrimaryTimeout =
     opts.primaryTimeoutMs ?? getDefaultPrimaryTimeoutMs(path);
   const backupOrigin = getBackupApiOrigin();
-
-  if (isLocalhost() && canUseRemoteFallback && localTmdbConfigured === false) {
-    try {
-      return await fetchJsonFromOrigin<T>(`${REMOTE_API_ORIGIN}${path}`, signal);
-    } catch (err: any) {
-      if (err?.name === "AbortError" || signal?.aborted || !backupOrigin) {
-        throw err;
-      }
-      return fetchJsonFromOrigin<T>(`${backupOrigin}${path}`, signal);
-    }
-  }
 
   if (!isLocalhost() && backupOrigin && isBackupApiActive()) {
     try {
@@ -630,12 +553,7 @@ async function fetchJsonWithLocalFallback<T>(
 
   let res: Response;
   try {
-    if (!isLocalhost() && backupOrigin) {
-      res = await fetchPrimaryWithTimeout(path, signal, effectivePrimaryTimeout);
-    } else {
-      const earlyRes = !isLocalhost() ? await consumeEarlyFetch(path, signal) : null;
-      res = earlyRes || (await fetch(path, { signal }));
-    }
+    res = await fetchPrimaryWithTimeout(path, signal, effectivePrimaryTimeout);
   } catch (err: any) {
     const isTimeoutErr =
       typeof err?.message === "string" &&
@@ -692,17 +610,6 @@ async function fetchJsonWithLocalFallback<T>(
   }
 
   if (!res.ok) {
-    if (isLocalhost() && canUseRemoteFallback && res.status === 500) {
-      // Allow local fallback only when local dev server lacks TMDB key, without poisoning valid transient errors
-      let errData: any = null;
-      try {
-        errData = await res.json();
-      } catch {}
-      if (errData && !isConfiguredPayload(errData)) {
-        localTmdbConfigured = false;
-        return fetchJsonFromOrigin<T>(`${REMOTE_API_ORIGIN}${path}`, signal);
-      }
-    }
     throw new Error(`HTTP ${res.status}`);
   }
 
@@ -726,19 +633,6 @@ async function fetchJsonWithLocalFallback<T>(
       return backupData;
     }
     throw err;
-  }
-
-  if (
-    isLocalhost() &&
-    canUseRemoteFallback &&
-    !isConfiguredPayload(data)
-  ) {
-    localTmdbConfigured = false;
-    return fetchJsonFromOrigin<T>(`${REMOTE_API_ORIGIN}${path}`, signal);
-  }
-
-  if (isLocalhost() && canUseRemoteFallback && isConfiguredPayload(data)) {
-    localTmdbConfigured = true;
   }
 
   return data as T;
@@ -770,8 +664,24 @@ export const trendingMoviesCache = new Map<string, MediaItem[]>();
 export const trendingTVCache = new Map<string, MediaItem[]>();
 export const rankingsCache = new Map<string, MediaItem[]>();
 export const searchCache = new Map<string, MediaItem[]>();
+const searchExpiry = new WeakMap<MediaItem[], number>();
+function rememberSearch(key: string, items: MediaItem[]) {
+  searchExpiry.set(items, Date.now() + SEARCH_TTL_MS);
+  setBoundedCache(searchCache, key, items, 60);
+}
 export const detailsCache = new Map<string, MediaDetails>();
-export const vodResolveCache = new Map<string, VodResolveResponse>();
+const vodResolveCache = new Map<string, { data: VodResolveResponse; expires: number }>();
+
+function cachedStreams(key: string): VodResolveResponse | undefined {
+  const cached = vodResolveCache.get(key);
+  if (cached && cached.expires > Date.now()) return cached.data;
+  vodResolveCache.delete(key);
+  return undefined;
+}
+
+function rememberStreams(key: string, data: VodResolveResponse): void {
+  setBoundedCache(vodResolveCache, key, { data, expires: Date.now() + VOD_RESOLVE_TTL_MS }, 40);
+}
 export const manifestResolutionCache = new Map<string, string>();
 const danmuCache = new Map<string, DanmakuResponse>();
 const prewarmedManifests = new Set<string>();
@@ -862,6 +772,12 @@ function buildVodResolveKey(
   return `${type}_${id}_${kw}_${dis}`;
 }
 
+export function shouldSaveData(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const connection = (navigator as any).connection;
+  return Boolean(connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType));
+}
+
 export function parseM3u8Resolution(text: string): string | undefined {
   const resMatch = text.match(/RESOLUTION=(\d+)x(\d+)/i);
   if (!resMatch) return undefined;
@@ -882,7 +798,7 @@ export function prewarmStreamManifests(
   signal?: AbortSignal,
   onQuality?: (sourceId: string, quality: string) => void
 ): void {
-  if (!sources || sources.length === 0) return;
+  if (!sources || sources.length === 0 || shouldSaveData()) return;
 
   const firstM3u8Source = sources.find((src) => {
     const u = src.episodes?.[0]?.url;
@@ -903,8 +819,9 @@ export function prewarmStreamManifests(
     typeof window !== "undefined" &&
     window.location.protocol === "https:" &&
     rawUrl.startsWith("http://");
+  if (isHttpOnHttps && !firstM3u8Source.episodes[0].proxyAuth) return;
   const fetchUrl = isHttpOnHttps
-    ? buildVodProxyUrl(rawUrl, "manifest")
+    ? buildVodProxyUrl(rawUrl, firstM3u8Source.episodes[0].proxyAuth)
     : rawUrl;
 
   const timeoutSignal =
@@ -976,15 +893,12 @@ function normalizeSearchQuery(query: string): {
   cacheKey: string;
 } {
   const cleaned = query.trim().replace(/\s+/g, " ");
-  const cacheKey = toSimplifiedChinese(cleaned)
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
+  const cacheKey = cleaned.normalize("NFC").toLowerCase();
   return { cleaned, cacheKey };
 }
 
 function buildSearchPath(trimmedQuery: string): string {
-  return `/api/tmdb/search?q=${encodeURIComponent(trimmedQuery)}&v=16`;
+  return `/api/tmdb/search?q=${encodeURIComponent(trimmedQuery)}&v=17`;
 }
 
 function buildDetailsPath(type: "movie" | "tv", id: string): string {
@@ -1042,13 +956,14 @@ export const api = {
     const { cacheKey } = normalizeSearchQuery(query);
     if (!cacheKey) return undefined;
     const ram = searchCache.get(cacheKey);
-    if (ram) return ram;
+    if (ram && (searchExpiry.get(ram) || 0) > Date.now()) return ram;
+    searchCache.delete(cacheKey);
     const disk = readPersistentCache<MediaItem[]>(
       "session",
       buildSearchPath(cacheKey)
     );
     if (disk && disk.length > 0) {
-      setBoundedCache(searchCache, cacheKey, disk, 60);
+      rememberSearch(cacheKey, disk);
       return disk;
     }
     return undefined;
@@ -1095,17 +1010,7 @@ export const api = {
     disabledIds: string[] = []
   ): VodResolveResponse | undefined {
     const key = buildVodResolveKey(type, id, customKeyword, disabledIds);
-    const ram = vodResolveCache.get(key);
-    if (ram) return ram;
-    if (!customKeyword?.trim() && disabledIds.length === 0) {
-      const apiPath = `/api/vod/resolve?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}&v=${VOD_API_VERSION}`;
-      const disk = readPersistentCache<VodResolveResponse>("local", apiPath);
-      if (disk && Array.isArray(disk.sources) && disk.sources.length > 0) {
-        setBoundedCache(vodResolveCache, key, disk, 80);
-        return disk;
-      }
-    }
-    return undefined;
+    return cachedStreams(key);
   },
   getCachedManifestQuality(url?: string): string | undefined {
     return url ? manifestResolutionCache.get(url) : undefined;
@@ -1123,9 +1028,8 @@ export const api = {
     const cached = this.getCachedTrendingMovies(genre);
     if (cached) return cached;
 
-    const data = await fetchJsonWithLocalFallback<any>(
+    const data = await fetchApiJson<any>(
       apiPath,
-      (d) => Array.isArray(d?.results) && d.results.length > 0,
       signal
     );
     const items = (data.results || []).map((item: MediaItem) => ({
@@ -1148,9 +1052,8 @@ export const api = {
     const cached = this.getCachedTrendingTV(genre);
     if (cached) return cached;
 
-    const data = await fetchJsonWithLocalFallback<any>(
+    const data = await fetchApiJson<any>(
       apiPath,
-      (d) => Array.isArray(d?.results) && d.results.length > 0,
       signal
     );
     const items = (data.results || []).map((item: MediaItem) => ({
@@ -1171,14 +1074,13 @@ export const api = {
     if (cached) return cached;
 
     const apiPath = buildSearchPath(cacheKey);
-    const data = await fetchJsonWithLocalFallback<any>(
+    const data = await fetchApiJson<any>(
       apiPath,
-      (d) => Array.isArray(d?.results) && d.results.length > 0,
       signal
     );
     const items: MediaItem[] = data.results || [];
     if (items.length > 0) {
-      setBoundedCache(searchCache, cacheKey, items, 60);
+      rememberSearch(cacheKey, items);
       writePersistentCache("session", apiPath, items, SEARCH_TTL_MS);
     }
     return items;
@@ -1200,9 +1102,8 @@ export const api = {
     }
 
     const controller = new AbortController();
-    const promise = fetchJsonWithLocalFallback<MediaDetails>(
+    const promise = fetchApiJson<MediaDetails>(
       apiPath,
-      (d) => Boolean(d && (d.id || d.title || d.name)),
       controller.signal
     )
       .then((data) => {
@@ -1233,9 +1134,8 @@ export const api = {
     const cached = this.getCachedRankings(type, year, genre);
     if (cached) return cached;
 
-    const data = await fetchJsonWithLocalFallback<any>(
+    const data = await fetchApiJson<any>(
       apiPath,
-      (d) => Array.isArray(d?.results) && d.results.length > 0,
       signal
     );
     const items: MediaItem[] = data.results || [];
@@ -1270,7 +1170,8 @@ export const api = {
     }
 
     const existing = vodResolveInflight.get(key);
-    if (existing) {
+    if (bypassCache && existing) existing.controller.abort();
+    if (existing && !bypassCache) {
       return awaitEntryWithSignal(existing, signal, () =>
         vodResolveInflight.delete(key)
       );
@@ -1293,25 +1194,13 @@ export const api = {
 
     const apiPath = `/api/vod/resolve?${queryParts.join("&")}`;
     const controller = new AbortController();
-    const hasCustomKeyword = Boolean(customKeyword && customKeyword.trim());
-    const canPersistVod = !hasCustomKeyword && disabledIds.length === 0;
-    const promise = fetchJsonWithLocalFallback<VodResolveResponse>(
+    const promise = fetchApiJson<VodResolveResponse>(
       apiPath,
-      (d) => Array.isArray(d?.sources) && d.sources.length > 0,
-      controller.signal,
-      !hasCustomKeyword
+      controller.signal
     )
       .then((data) => {
         if (data && Array.isArray(data.sources) && data.sources.length > 0) {
-          setBoundedCache(vodResolveCache, key, data, 80);
-          if (canPersistVod) {
-            writePersistentCache(
-              "local",
-              apiPath,
-              data,
-              data.isOngoing ? ONGOING_VOD_RESOLVE_TTL_MS : VOD_RESOLVE_TTL_MS
-            );
-          }
+          rememberStreams(key, data);
         }
         return data;
       })
@@ -1335,23 +1224,23 @@ export const api = {
   async resolveVodSeason(
     id: string,
     seasonNumber: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    bypassCache = false
   ): Promise<VodResolveResponse> {
     const key = `tv:${id}:season:${seasonNumber}`;
-    const ram = vodResolveCache.get(key);
+    if (bypassCache) vodResolveCache.delete(key);
+    const ram = cachedStreams(key);
     if (ram) return ram;
 
     const apiPath = `/api/vod/resolve?type=tv&id=${encodeURIComponent(
       id
-    )}&season=${encodeURIComponent(String(seasonNumber))}&v=${VOD_API_VERSION}`;
-    const data = await fetchJsonWithLocalFallback<VodResolveResponse>(
+    )}&season=${encodeURIComponent(String(seasonNumber))}&v=${VOD_API_VERSION}` + (bypassCache ? "&_r=" + Date.now() : "");
+    const data = await fetchApiJson<VodResolveResponse>(
       apiPath,
-      (d) => Array.isArray(d?.sources) && d.sources.length > 0,
-      signal,
-      true
+      signal
     );
     if (data && Array.isArray(data.sources) && data.sources.length > 0) {
-      setBoundedCache(vodResolveCache, key, data, 80);
+      rememberStreams(key, data);
     }
     return data;
   },
@@ -1360,17 +1249,16 @@ export const api = {
     type: "movie" | "tv",
     id: string,
     keyword: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    bypassCache = false
   ): Promise<VodResolveResponse> {
     const trimmed = keyword.trim();
     const apiPath = `/api/vod/resolve?type=${encodeURIComponent(
       type
-    )}&id=${encodeURIComponent(id)}&wd=${encodeURIComponent(trimmed)}&raw=1&v=${VOD_API_VERSION}`;
-    return fetchJsonWithLocalFallback<VodResolveResponse>(
+    )}&id=${encodeURIComponent(id)}&wd=${encodeURIComponent(trimmed)}&raw=1&v=${VOD_API_VERSION}` + (bypassCache ? "&_r=" + Date.now() : "");
+    return fetchApiJson<VodResolveResponse>(
       apiPath,
-      (d) => Array.isArray(d?.sources) && d.sources.length > 0,
-      signal,
-      false
+      signal
     );
   },
 
@@ -1410,11 +1298,9 @@ export const api = {
     if (cached) return cached;
 
     try {
-      const data = await fetchJsonWithLocalFallback<DanmakuResponse>(
+      const data = await fetchApiJson<DanmakuResponse>(
         apiPath,
-        (d) => Array.isArray(d?.comments),
         signal,
-        true,
         {
           allowBackupFailover: true,
           failoverOnTimeout: false,

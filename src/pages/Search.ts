@@ -17,68 +17,7 @@ import {
 } from "../utils";
 import type { ViewCleanup } from "./Home";
 
-const CONTACT_EMAIL = "helloworld.sandbox875@passinbox.com";
-
-interface PulseStats {
-  views: number;
-  visitors: number;
-}
-
 let cachedSearchQuery = "";
-let cachedSearchResults: MediaItem[] = [];
-let cachedPulse: PulseStats | null = null;
-let pulseFetchStarted = false;
-
-function formatCompactParts(val: number): { num: string; unit: string } {
-  const n = Math.max(0, Math.round(val));
-  if (n >= 1_000_000) {
-    return {
-      num: (n / 1_000_000).toFixed(1).replace(/\.0$/, ""),
-      unit: "M",
-    };
-  }
-  if (n >= 1_000) {
-    return {
-      num: (n / 1_000).toFixed(1).replace(/\.0$/, ""),
-      unit: "K",
-    };
-  }
-  return { num: String(n), unit: "" };
-}
-
-function copyTextWithFallback(text: string): Promise<boolean> {
-  if (
-    typeof navigator !== "undefined" &&
-    navigator.clipboard &&
-    typeof navigator.clipboard.writeText === "function"
-  ) {
-    return navigator.clipboard
-      .writeText(text)
-      .then(() => true)
-      .catch(() => fallbackExecCopy(text));
-  }
-  return Promise.resolve(fallbackExecCopy(text));
-}
-
-function fallbackExecCopy(text: string): boolean {
-  if (typeof document === "undefined") return false;
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    ta.style.left = "-9999px";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    ta.remove();
-    return Boolean(ok);
-  } catch {
-    return false;
-  }
-}
-
 export function mount(container: HTMLElement): ViewCleanup {
   const ac = new AbortController();
   const { signal } = ac;
@@ -89,11 +28,9 @@ export function mount(container: HTMLElement): ViewCleanup {
       : "";
 
   let query = urlQuery || cachedSearchQuery;
-  let results: MediaItem[] = urlQuery
-    ? urlQuery === cachedSearchQuery && cachedSearchResults.length > 0
-      ? cachedSearchResults
-      : []
-    : cachedSearchResults;
+  let cachedSearchResults = api.getCachedSearch(query) || [];
+  if (cachedSearchResults.length) cachedSearchQuery = query;
+  let results: MediaItem[] = cachedSearchResults;
   let loading = false;
   let hasError = false;
   let page = 0;
@@ -102,7 +39,6 @@ export function mount(container: HTMLElement): ViewCleanup {
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let searchAbort: AbortController | null = null;
   let gridRenderAbort: AbortController | null = null;
-  let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   let gridState = observeResponsiveGrid(
     false,
@@ -135,6 +71,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   input.name = "search-query";
   input.className = "search-input";
   input.placeholder = t("search.placeholder");
+  input.maxLength = 80;
   input.value = query;
   input.tabIndex = 0;
   input.setAttribute("aria-label", t("search.aria"));
@@ -200,10 +137,6 @@ export function mount(container: HTMLElement): ViewCleanup {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
-      }
-      if (copyFeedbackTimer) {
-        clearTimeout(copyFeedbackTimer);
-        copyFeedbackTimer = null;
       }
       searchAbort?.abort();
       searchAbort = null;
@@ -326,7 +259,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     }
 
     const trimmed = query.trim();
-    if (trimmed === cachedSearchQuery && cachedSearchResults.length > 0) {
+    if (trimmed === cachedSearchQuery && cachedSearchResults.length > 0 && api.getCachedSearch(trimmed)) {
       results = cachedSearchResults;
       loading = false;
       hasError = false;
@@ -338,13 +271,9 @@ export function mount(container: HTMLElement): ViewCleanup {
     page = 0;
     hasError = false;
 
-    const isShortNonCjk =
-      trimmed.length < 2 && !/[\u4e00-\u9fff]/.test(trimmed);
-    if (trimmed.length === 0 || isShortNonCjk) {
-      if (trimmed.length === 0) {
-        cachedSearchQuery = "";
-        cachedSearchResults = [];
-      }
+    if (!trimmed) {
+      cachedSearchQuery = "";
+      cachedSearchResults = [];
       results = [];
       loading = false;
       syncSearchUrl(trimmed);
@@ -360,7 +289,7 @@ export function mount(container: HTMLElement): ViewCleanup {
       if (signal.aborted) return;
       syncSearchUrl(trimmed);
       executeSearch(trimmed);
-    }, 550);
+    }, 400);
   }
 
   input.addEventListener(
@@ -392,6 +321,14 @@ export function mount(container: HTMLElement): ViewCleanup {
     },
     { signal }
   );
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || isComposing || event.isComposing || !debounceTimer) return;
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+    syncSearchUrl(query);
+    executeSearch(query.trim());
+  }, { signal });
 
   function renderStage() {
     if (signal.aborted) return;
@@ -474,150 +411,30 @@ export function mount(container: HTMLElement): ViewCleanup {
       emptyWrap.innerHTML = `<p class="empty-state-title">${escapeHtml(
         t("search.errorTitle")
       )}</p><p class="empty-state-desc">${escapeHtml(t("search.errorDesc"))}</p>`;
-    } else if (trimmed.length > 0 && (trimmed.length >= 2 || /[\u4e00-\u9fff]/.test(trimmed))) {
+    } else if (trimmed.length > 0) {
       emptyWrap.innerHTML = `<p class="empty-state-title">${escapeHtml(
         t("search.noResultsTitle", { query: trimmed })
       )}</p><p class="empty-state-desc">${escapeHtml(t("search.noResultsDesc"))}</p>`;
     } else {
-      const pulseWrap = document.createElement("div");
-      pulseWrap.className = "search-pulse-card";
-
-      if (cachedPulse && (cachedPulse.views > 0 || cachedPulse.visitors > 0)) {
-        const header = document.createElement("div");
-        header.className = "search-pulse-header";
-
-        const eyebrow = document.createElement("div");
-        eyebrow.className = "search-pulse-eyebrow";
-        eyebrow.innerHTML = `<span class="search-pulse-dot" aria-hidden="true"></span><span>${escapeHtml(
-          t("search.statsUpdated")
-        )}</span>`;
-
-        const tag = document.createElement("span");
-        tag.className = "search-pulse-tag";
-        tag.textContent = t("search.statsTraffic");
-
-        header.append(eyebrow, tag);
-
-        const metricsRow = document.createElement("div");
-        metricsRow.className = "search-pulse-metrics";
-
-        const viewsParts = formatCompactParts(cachedPulse.views);
-        const viewsStat = document.createElement("div");
-        viewsStat.className = "search-pulse-stat";
-        viewsStat.innerHTML = `<span class="search-pulse-num tabular-nums">${escapeHtml(
-          viewsParts.num
-        )}${
-          viewsParts.unit
-            ? `<span class="search-pulse-unit">${escapeHtml(viewsParts.unit)}</span>`
-            : ""
-        }</span><span class="search-pulse-label">${escapeHtml(
-          t("search.statsViews")
-        )}</span>`;
-
-        const statDivider = document.createElement("div");
-        statDivider.className = "search-pulse-divider";
-        statDivider.setAttribute("aria-hidden", "true");
-
-        const visitorsParts = formatCompactParts(cachedPulse.visitors);
-        const visitorsStat = document.createElement("div");
-        visitorsStat.className = "search-pulse-stat";
-        visitorsStat.innerHTML = `<span class="search-pulse-num tabular-nums">${escapeHtml(
-          visitorsParts.num
-        )}${
-          visitorsParts.unit
-            ? `<span class="search-pulse-unit">${escapeHtml(visitorsParts.unit)}</span>`
-            : ""
-        }</span><span class="search-pulse-label">${escapeHtml(
-          t("search.statsVisitors")
-        )}</span>`;
-
-        metricsRow.append(viewsStat, statDivider, visitorsStat);
-        pulseWrap.append(header, metricsRow);
-      }
-
-      const contactBtn = document.createElement("button");
-      contactBtn.type = "button";
-      contactBtn.className = "search-contact-btn";
-      contactBtn.setAttribute("aria-label", t("search.copyEmailAria"));
-      contactBtn.title = t("search.copyEmailAria");
-      contactBtn.tabIndex = 0;
-
-      const contactMain = document.createElement("span");
-      contactMain.className = "search-contact-main";
-      contactMain.innerHTML = icons.mail("search-contact-icon", 16);
-
-      const contactText = document.createElement("span");
-      contactText.className = "search-contact-text";
-      contactText.textContent = CONTACT_EMAIL;
-      contactMain.appendChild(contactText);
-
-      const copyInner = document.createElement("span");
-      copyInner.className = "search-copy-btn-inner";
-      copyInner.innerHTML = icons.copy("", 16);
-
-      contactBtn.append(contactMain, copyInner);
-
-      contactBtn.addEventListener("click", () => {
-        void copyTextWithFallback(CONTACT_EMAIL).then((ok) => {
-          if (!ok || signal.aborted) return;
-          contactBtn.classList.add("is-copied");
-          contactBtn.setAttribute("aria-label", t("search.copied"));
-          contactBtn.title = t("search.copied");
-          contactText.textContent = t("search.copied");
-          copyInner.innerHTML = icons.check("", 16);
-          if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
-          copyFeedbackTimer = setTimeout(() => {
-            copyFeedbackTimer = null;
-            if (signal.aborted) return;
-            contactBtn.classList.remove("is-copied");
-            contactBtn.setAttribute("aria-label", t("search.copyEmailAria"));
-            contactBtn.title = t("search.copyEmailAria");
-            contactText.textContent = CONTACT_EMAIL;
-            copyInner.innerHTML = icons.copy("", 16);
-          }, 1800);
-        });
-      });
-
-      pulseWrap.appendChild(contactBtn);
-      emptyWrap.appendChild(pulseWrap);
+      const title = document.createElement("p");
+      title.className = "empty-state-title";
+      title.textContent = t("search.hintTitle");
+      const hint = document.createElement("p");
+      hint.className = "empty-state-desc";
+      hint.textContent = t("search.hint");
+      emptyWrap.append(title, hint);
     }
     stage.replaceChildren(emptyWrap);
   }
 
   syncClearButton();
 
-  if (!pulseFetchStarted && typeof window !== "undefined") {
-    pulseFetchStarted = true;
-    fetch("/pulse.json", { cache: "default" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { views?: unknown; visitors?: unknown } | null) => {
-        const views = Number(data?.views || 0);
-        const visitors = Number(data?.visitors || 0);
-        if (
-          Number.isFinite(views) &&
-          Number.isFinite(visitors) &&
-          (views > 0 || visitors > 0)
-        ) {
-          cachedPulse = { views, visitors };
-          if (
-            !signal.aborted &&
-            !loading &&
-            results.length === 0 &&
-            query.trim().length === 0
-          ) {
-            renderStage();
-          }
-        }
-      })
-      .catch(() => {});
-  }
-
   if (
-    urlQuery &&
-    (urlQuery !== cachedSearchQuery || cachedSearchResults.length === 0)
+    query &&
+    (query !== cachedSearchQuery || cachedSearchResults.length === 0)
   ) {
-    syncSearchUrl(urlQuery);
-    executeSearch(urlQuery);
+    syncSearchUrl(query);
+    executeSearch(query);
   } else {
     renderStage();
   }
@@ -633,10 +450,6 @@ export function mount(container: HTMLElement): ViewCleanup {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
-      }
-      if (copyFeedbackTimer) {
-        clearTimeout(copyFeedbackTimer);
-        copyFeedbackTimer = null;
       }
       searchAbort?.abort();
       gridRenderAbort?.abort();

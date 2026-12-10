@@ -2,6 +2,7 @@ import { isLocalDevHost } from "../../_shared/apiGuard";
 import {
   getSyncErrorStatus,
   handleGetSyncState,
+  readSyncCredential,
   handleUpdateSyncState,
   readSyncJsonBody,
   type SyncEnv,
@@ -10,7 +11,8 @@ import {
 export const onRequestGet: PagesFunction<SyncEnv> = async (context) => {
   try {
     const url = new URL(context.request.url);
-    const groupId = url.searchParams.get("groupId") || "";
+    const groupId = readSyncCredential(context.request.headers.get("Authorization"));
+    if (!groupId) return Response.json({ ok: false }, { status: 401, headers: { "Cache-Control": "no-store" } });
     const since = url.searchParams.get("since");
     const syncEnv: SyncEnv = {
       ...context.env,
@@ -27,7 +29,7 @@ export const onRequestGet: PagesFunction<SyncEnv> = async (context) => {
     return Response.json(
       {
         ok: false,
-        error: err?.message || "Failed to load sync state",
+        error: "Failed to load sync state",
         ...(status === 503 || status === 429 ? { syncUnavailable: true } : {}),
       },
       { status, headers: { "Cache-Control": "no-store" } }
@@ -38,6 +40,8 @@ export const onRequestGet: PagesFunction<SyncEnv> = async (context) => {
 export const onRequestPost: PagesFunction<SyncEnv> = async (context) => {
   try {
     const url = new URL(context.request.url);
+    const groupId = readSyncCredential(context.request.headers.get("Authorization"));
+    if (!groupId) return Response.json({ ok: false }, { status: 401, headers: { "Cache-Control": "no-store" } });
     const parsedBody = await readSyncJsonBody(context.request);
     if (parsedBody.ok === false) {
       return Response.json(
@@ -46,11 +50,14 @@ export const onRequestPost: PagesFunction<SyncEnv> = async (context) => {
       );
     }
     const body = parsedBody.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return Response.json({ ok: false, error: "Invalid payload" }, { status: 400 });
+    }
     const syncEnv: SyncEnv = {
       ...context.env,
       allowMemoryFallback: isLocalDevHost(url),
     };
-    const result = await handleUpdateSyncState(syncEnv, body);
+    const result = await handleUpdateSyncState(syncEnv, { ...body, groupId });
     return Response.json(result.body, {
       status: result.status,
       headers: { "Cache-Control": "no-store" },
@@ -61,7 +68,7 @@ export const onRequestPost: PagesFunction<SyncEnv> = async (context) => {
     return Response.json(
       {
         ok: false,
-        error: err?.message || "Failed to update sync state",
+        error: "Failed to update sync state",
         ...(status === 503 || status === 429 ? { syncUnavailable: true } : {}),
       },
       { status, headers: { "Cache-Control": "no-store" } }
