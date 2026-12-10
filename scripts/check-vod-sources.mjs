@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 101Movies 通用视频源定时巡检与 Cloudflare KV 同步脚本（Node.js 20+，零外部依赖）
+ * 101Movies 通用视频源定时巡检与 Cloudflare KV 同步脚本（Node.js 20+，覆盖率检测需先执行 npm ci）
  *
  * 候选源输入方式（按优先级，支持合并去重）：
  *   1. 环境变量 CANDIDATE_FEED_URL：一个或多个远程 JSON 地址（逗号或换行分隔）
@@ -14,6 +14,7 @@
  *   - CF_KV_NAMESPACE_ID
  *
  * 可选调节环境变量：
+ *   - VOD_BROWSE_ORIGIN       (已部署的首页域名，未设置时沿用健康分排序)
  *   - VOD_SITES_KV_KEY        (默认: vod_sites_json)
  *   - VOD_SITES_REPORT_KV_KEY (默认: vod_sites_report)
  *   - MAX_SITES               (默认: 10，建议 5~10 以契合 Cloudflare 50 子请求上限)
@@ -491,6 +492,84 @@ function makeStableSiteId(apiUrl, fallbackIndex, usedIds) {
   return candidate;
 }
 
+// 使用与首页相同的中文片单。每类取三部周榜作品，再各取一部中、日、韩热门作品。
+async function loadSamples(origin, timeoutMs) {
+  const today = new Date().toISOString().slice(0, 10);
+  const samples = [];
+  for (const type of ["movie", "tv"]) {
+    const seen = new Set();
+    for (const region of ["", "CN", "JP", "KR"]) {
+      const url = new URL("/api/tmdb/browse", origin);
+      url.search = new URLSearchParams({ type, region, lang: "zh", page: "1" });
+      const res = await fetch(url, {
+        headers: { Referer: url.origin + "/" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok || !res.headers.get("content-type")?.includes("application/json")) {
+        throw new Error(`无法读取 ${type}/${region || "week"} 片单，请检查 VOD_BROWSE_ORIGIN 和首页接口部署状态`);
+      }
+      const { results } = await res.json();
+      if (!Array.isArray(results)) throw new Error("TMDB 片单格式异常");
+      let remaining = region ? 1 : 3;
+      for (const item of results) {
+        const title = (item.title || item.name || "").trim();
+        const date = item.release_date || item.first_air_date;
+        if (!title || !item.id || seen.has(item.id) || !date || date > today) continue;
+        seen.add(item.id);
+        samples.push({
+          id: `${type}:${item.id}`, type, title, year: date.slice(0, 4),
+          original: item.original_title || item.original_name,
+          countries: item.origin_country, language: item.original_language,
+          animation: item.genre_ids?.includes(16),
+        });
+        if (--remaining === 0) break;
+      }
+    }
+    if (seen.size < 3) throw new Error(`${type} 有效样本不足，保留上次 KV 配置`);
+  }
+  return samples;
+}
+
+async function measureCoverage(sites, samples, concurrency, timeoutMs) {
+  const { tsImport } = await import("tsx/esm/api");
+  const { probeVodSiteForMedia } = await tsImport("../functions/_shared/tvboxService.ts", import.meta.url);
+  // 同一站点串行查询，避免在一个站点上同时发起整组搜索。
+  await mapWithConcurrency(sites, concurrency, async (site) => {
+    site.hits = [];
+    site.errors = 0;
+    for (const sample of samples) {
+      const result = await probeVodSiteForMedia(
+        site.api, sample.title, [sample.title, sample.original].filter(Boolean),
+        sample.year, sample.type, true, Math.min(timeoutMs, 3200), sample.animation,
+        undefined, undefined, sample.countries, sample.language
+      );
+      if (result === "hit") site.hits.push(sample.id);
+      if (result === "error") site.errors++;
+    }
+  });
+}
+
+// 优先补齐缺片；覆盖相同则看总命中数、搜索延迟，最后用原健康分打破平局。
+function selectSites(sites, maxSites) {
+  const remaining = [...sites];
+  const covered = new Set();
+  const selected = [];
+  while (remaining.length && selected.length < maxSites) {
+    for (const site of remaining) {
+      site.added = site.hits.filter(id => !covered.has(id)).length;
+    }
+    remaining.sort((a, b) =>
+      b.added - a.added || b.hits.length - a.hits.length ||
+      a.errors - b.errors || a.searchLatencyMs - b.searchLatencyMs ||
+      computeRankScore(b) - computeRankScore(a)
+    );
+    const best = remaining.shift();
+    selected.push(best);
+    for (const id of best.hits) covered.add(id);
+  }
+  return selected;
+}
+
 function computeRankScore(item) {
   let score = 0;
   if (item.hasM3u8) score += 1000;
@@ -552,13 +631,17 @@ async function writeGithubSummary(summary) {
     `- **校验通过**：${summary.passedCount}，**最终启用**：${summary.selectedCount}`,
     `- **KV 推送状态**：${summary.kvPushed ? "✅ 已更新 Cloudflare KV" : "⏭️ 未推送（Dry-Run 或未配置 KV 凭据）"}`,
     "",
-    "| # | 站点名称 | 延迟 | 片库规模 | M3U8 | FastProbe | Tier |",
-    "| - | :--- | ---: | ---: | :---: | :---: | :---: |",
+    summary.sampleCount
+      ? `- **TMDB 命中**：快速探测源 ${summary.fastCoverage}/${summary.sampleCount}，全部入选源 ${summary.coverage}/${summary.sampleCount}`
+      : "- 未配置片单地址，按健康分排序",
+    "",
+    "| # | 站点名称 | 命中 | 新增 | 查询错误 | 延迟 | 片库规模 | M3U8 | FastProbe | Tier |",
+    "| - | :--- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: |",
   ];
 
   for (const s of summary.selectedDetails) {
     lines.push(
-      `| ${s.serverNumber} | ${s.name.replace(/\|/g, "/")} | ${s.latencyMs} ms | ${
+      `| ${s.serverNumber} | ${s.name.replace(/\|/g, "/")} | ${s.hits ?? "-"} | ${s.added ?? "-"} | ${s.errors ?? "-"} | ${s.latencyMs} ms | ${
         s.totalCatalog || "-"
       } | ${s.hasM3u8 ? "✅" : "MP4"} | ${s.fastProbe ? "⚡" : "-"} | ${s.tier} |`
     );
@@ -583,6 +666,8 @@ async function main() {
   const minSites = getEnvInt("MIN_SITES", 1, 0, 20);
   const concurrency = getEnvInt("CONCURRENCY", 8, 1, 20);
 
+  const origin = process.env.VOD_BROWSE_ORIGIN?.trim();
+  const samples = origin ? await loadSamples(origin, Math.max(timeoutMs, 10000)) : [];
   const candidates = await loadRawCandidates(opts, timeoutMs);
   if (candidates.length === 0) {
     console.error(
@@ -619,7 +704,14 @@ async function main() {
   const ranked = Array.from(passedMap.values()).sort(
     (a, b) => computeRankScore(b) - computeRankScore(a)
   );
-  const selected = ranked.slice(0, maxSites);
+  let selected = ranked.slice(0, maxSites);
+  if (samples.length && ranked.length) {
+    console.log(`[coverage] 使用 ${samples.length} 部 TMDB 作品检测 ${ranked.length} 个健康源`);
+    await measureCoverage(ranked, samples, concurrency, timeoutMs);
+    selected = selectSites(ranked, maxSites);
+  }
+  const coverage = new Set(selected.flatMap(site => site.hits || [])).size;
+  const fastCoverage = new Set(selected.slice(0, fastProbeCount).flatMap(site => site.hits || [])).size;
 
   const usedIds = new Set();
   const vodSites = selected.map((item, idx) => ({
@@ -635,6 +727,10 @@ async function main() {
   const updatedAt = new Date().toISOString();
   const report = {
     updatedAt,
+    sampleCount: samples.length,
+    sampleIds: samples.map(sample => sample.id),
+    coverage,
+    fastCoverage,
     totalCandidates: candidates.length,
     passedCount: ranked.length,
     selectedCount: vodSites.length,
@@ -644,6 +740,9 @@ async function main() {
       id: vodSites[idx].id,
       name: item.name,
       host: maskUrl(item.api),
+      hits: item.hits?.length,
+      added: item.added,
+      errors: item.errors,
       latencyMs: item.latencyMs,
       totalCatalog: item.totalCatalog,
       hasM3u8: item.hasM3u8,
@@ -656,6 +755,14 @@ async function main() {
   console.log(
     `[probe] 检测完成：候选 ${candidates.length} 个，通过 ${ranked.length} 个，入选 ${vodSites.length} 个。`
   );
+
+  if (samples.length) {
+    console.log(`[coverage] 快速探测源 ${fastCoverage}/${samples.length}，全部入选源 ${coverage}/${samples.length}`);
+    if (!coverage && !opts.dryRun) {
+      await writeGithubSummary({ ...report, kvPushed: false });
+      throw new Error("所有来源均未命中样本，保留上次 KV 配置");
+    }
+  }
 
   if (vodSites.length < minSites) {
     console.error(

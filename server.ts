@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { browsePage } from "./functions/_shared/browse";
 import express from "express";
 import fs from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -57,6 +58,12 @@ async function startServer() {
   const PORT = 3000;
 
   app.use(express.json());
+
+  app.get("/api/tmdb/browse", async (req, res) => {
+    const response = await browsePage(new URL(req.originalUrl, "http://localhost").searchParams, TMDB_API_KEY);
+    response.headers.forEach((value, key) => res.setHeader(key, value));
+    res.status(response.status).send(await response.text());
+  });
 
   // TMDB Proxy helper delegating to shared Cloudflare/Node logic
   const fetchTmdb = async (
@@ -471,12 +478,6 @@ async function startServer() {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
-    // Pre-warm default Home page rows so first page load is instantaneous
-    setTimeout(() => {
-      fetch(`http://localhost:${PORT}/api/tmdb/trending/movie`).catch(() => {});
-      fetch(`http://localhost:${PORT}/api/tmdb/trending/tv`).catch(() => {});
-      fetch(`http://localhost:${PORT}/api/tmdb/trending/tv?genre=hk`).catch(() => {});
-    }, 100);
   });
 }
 

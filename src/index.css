@@ -5814,3 +5814,41 @@ html.ios-standalone .modal-backdrop {
     }
   }
 }
+
+.home-region {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 4vw 0;
+  font-size: 0.9rem;
+}
+.home-region select {
+  color: inherit;
+  background: #191919;
+  border: 1px solid #555;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.browse-stage.home-scroll {
+  display: block;
+  overflow-y: auto;
+}
+.media-grid.home-grid {
+  height: auto;
+  align-content: start;
+}
+.media-grid.home-grid > * {
+  height: auto;
+  margin-bottom: 12px;
+}
+.home-grid .media-card-poster,
+.home-grid .skeleton-poster {
+  flex: none;
+  height: 0;
+  padding-bottom: 145%;
+}
+.home-grid .media-card-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+}

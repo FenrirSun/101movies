@@ -171,7 +171,7 @@ async function fetchRawVodListCached(
   return reqPromise;
 }
 
-async function probeVodSiteForMedia(
+export async function probeVodSiteForMedia(
   siteUrl: string,
   keyword: string,
   targetTitles: string[] | PreparedTargetTitle[],

@@ -140,13 +140,7 @@
           return m[g] || c;
         }
         var p = window.location.pathname || "/";
-        if (p === "/" || p === "") {
-          var t = ss("trending_media_type") === "tv" ? "tv" : "movie";
-          var cat = normCat(ss(t === "tv" ? "home_tv_category" : "home_movie_category")) || "all";
-          var r = resolveGenre(t, cat);
-          var q = r && r !== "all" ? "?genre=" + encodeURIComponent(r) + "&v=7" : "?v=7";
-          kick("/api/tmdb/trending/" + t + q);
-        } else if (p === "/rankings") {
+        if (p === "/rankings") {
           var rt = ss("rankings_media_type") === "tv" ? "tv" : "movie";
           var ryRaw = parseInt(ss("rankings_year") || "", 10);
           var ry = isNaN(ryRaw) ? new Date().getFullYear() : ryRaw;

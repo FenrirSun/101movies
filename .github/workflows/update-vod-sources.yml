@@ -32,9 +32,13 @@ jobs:
         with:
           node-version-file: ".node-version"
 
+      - name: Install locked dependencies for the shared TypeScript matcher
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Probe VOD sources and sync to Cloudflare KV
         env:
           # 在 GitHub Repository Secrets 中配置以下变量（任选 CANDIDATE_FEED_URL 或 CANDIDATE_VOD_JSON）
+          VOD_BROWSE_ORIGIN: ${{ vars.VOD_BROWSE_ORIGIN || 'https://101movies-4fx.pages.dev' }}
           CANDIDATE_FEED_URL: ${{ secrets.CANDIDATE_FEED_URL }}
           CANDIDATE_VOD_JSON: ${{ secrets.CANDIDATE_VOD_JSON }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

@@ -1,4 +1,3 @@
-import { api } from "../api";
 import {
   createDomainMoveCard,
   openDomainMoveModal,
@@ -7,17 +6,14 @@ import {
 } from "../components/DomainMoveCard";
 import { createMediaCard } from "../components/MediaCard";
 import { openSyncModal, type SyncModalController } from "../components/SyncModal";
-import { getLocalizedCategories, t } from "../i18n";
+import { getLang, getLocalizedCategories, t } from "../i18n";
 import { icons } from "../icons";
 import { MediaItem, normalizeCategoryId } from "../types";
 import {
   GRID_COLS_CLASS,
-  GRID_ROWS_CLASS,
-  appendGridPlaceholders,
   applyIndicatorPosition,
   attachGridEdgePagination,
   attachHorizontalSwipe,
-  attachWheelPagination,
   cn,
   createPillTrack,
   observeResponsiveGrid,
@@ -48,21 +44,20 @@ export function mount(container: HTMLElement): ViewCleanup {
   let tvCategory =
     normalizeCategoryId(safeSessionGet("home_tv_category")) || "all";
 
-  let trendingMovies: MediaItem[] = api.getCachedTrendingMovies(movieCategory) || [];
-  let trendingTV: MediaItem[] = api.getCachedTrendingTV(tvCategory) || [];
-  let loadingMovies = !api.getCachedTrendingMovies(movieCategory);
-  let loadingTV = !api.getCachedTrendingTV(tvCategory);
+  let region = safeSessionGet("home_region") ||
+    ((mediaType === "movie" ? movieCategory : tvCategory) === "hk" ? "HK" : "");
+  if (movieCategory === "hk") movieCategory = "all";
+  if (tvCategory === "hk") tvCategory = "all";
+  let items: MediaItem[] = [];
+  let loading = false;
+  let hasError = false;
+  let totalPages = 0;
+  let page = Math.max(1, Math.min(500, Number(safeSessionGet("home_browse_page")) || 1));
+  let pending: AbortController | undefined;
+  function remember(key: string, value: string) {
+    try { sessionStorage.setItem(key, value); } catch {}
+  }
 
-  const getStorageKey = () =>
-    `trending_page_${mediaType}_${mediaType === "movie" ? movieCategory : tvCategory}`;
-
-  const readSavedPage = () => {
-    const saved = safeSessionGet(getStorageKey());
-    const parsed = saved ? parseInt(saved, 10) : 0;
-    return Number.isNaN(parsed) ? 0 : parsed;
-  };
-
-  let page = readSavedPage();
   let gridState = observeResponsiveGrid(
     true,
     (next) => {
@@ -107,19 +102,8 @@ export function mount(container: HTMLElement): ViewCleanup {
         try {
           sessionStorage.setItem("trending_media_type", mediaType);
         } catch {}
-        page = readSavedPage();
-        updateMediaToggle();
-        categoryTrack.setActive(
-          mediaType === "movie" ? movieCategory : tvCategory,
-          true
-        );
-        if (mediaType === "movie" && !moviesRequested) {
-          void loadMovies(movieCategory);
-        } else if (mediaType === "tv" && !tvRequested) {
-          void loadTV(tvCategory);
-        } else {
-          renderGrid();
-        }
+        categoryTrack.setActive(mediaType === "movie" ? movieCategory : tvCategory, true);
+        void loadPage(1);
       },
       { signal }
     );
@@ -141,25 +125,18 @@ export function mount(container: HTMLElement): ViewCleanup {
     leftAriaLabel: t("common.scrollCatsLeft"),
     rightAriaLabel: t("common.scrollCatsRight"),
     onSelect: (id) => {
-      if (mediaType === "movie") {
-        if (movieCategory === id && !errorMovies) return;
-        movieCategory = id;
-        try {
-          sessionStorage.setItem("home_movie_category", id);
-        } catch {}
-        page = readSavedPage();
-        categoryTrack.setActive(id, true);
-        loadMovies(id);
-      } else {
-        if (tvCategory === id && !errorTV) return;
-        tvCategory = id;
-        try {
-          sessionStorage.setItem("home_tv_category", id);
-        } catch {}
-        page = readSavedPage();
-        categoryTrack.setActive(id, true);
-        loadTV(id);
+      const shortcut = id === "hk";
+      if (shortcut) id = "all";
+      if (mediaType === "movie") movieCategory = id;
+      else tvCategory = id;
+      remember(`home_${mediaType}_category`, id);
+      if (shortcut) {
+        region = "HK";
+        regionSelect.value = region;
+        remember("home_region", region);
       }
+      categoryTrack.setActive(id, true);
+      void loadPage(1);
     },
     signal,
   });
@@ -181,7 +158,9 @@ export function mount(container: HTMLElement): ViewCleanup {
   nextBtn.setAttribute("aria-label", t("common.nextPage"));
   nextBtn.innerHTML = icons.chevronRight("page-nav-icon");
 
-  rightWrap.append(prevBtn, nextBtn);
+  const pageLabel = document.createElement("span");
+  pageLabel.setAttribute("aria-live", "polite");
+  rightWrap.append(prevBtn, pageLabel, nextBtn);
   topBar.append(mediaToggle, centerWrap, rightWrap);
 
   // Stage & Grid
@@ -191,19 +170,36 @@ export function mount(container: HTMLElement): ViewCleanup {
   const grid = document.createElement("div");
   stage.appendChild(grid);
 
-  root.append(topBar, stage);
+  const regionBar = document.createElement("label");
+  regionBar.className = "home-region";
+  regionBar.textContent = getLang() === "zh" ? "国家/地区" : "Country / region";
+  const regionSelect = document.createElement("select");
+  const regions = [
+    ["", "全部", "All"], ["CN", "中国大陆", "Mainland China"], ["HK", "中国香港", "Hong Kong"],
+    ["TW", "中国台湾", "Taiwan"], ["US", "美国", "United States"], ["JP", "日本", "Japan"],
+    ["KR", "韩国", "South Korea"], ["GB", "英国", "United Kingdom"], ["FR", "法国", "France"],
+    ["DE", "德国", "Germany"], ["IN", "印度", "India"], ["TH", "泰国", "Thailand"],
+    ["CA", "加拿大", "Canada"], ["AU", "澳大利亚", "Australia"], ["IT", "意大利", "Italy"],
+    ["ES", "西班牙", "Spain"],
+  ];
+  for (const [code, zh, en] of regions) {
+    regionSelect.add(new Option(getLang() === "zh" ? zh : en, code));
+  }
+  regionSelect.value = region;
+  regionSelect.addEventListener("change", () => {
+    region = regionSelect.value;
+    remember("home_region", region);
+    void loadPage(1);
+  }, { signal });
+  regionBar.append(regionSelect);
+  stage.classList.add("home-scroll");
+  root.append(topBar, regionBar, stage);
   container.replaceChildren(root);
 
   let gridRenderAbort: AbortController | null = null;
-  let movieFetchAbort: AbortController | null = null;
-  let tvFetchAbort: AbortController | null = null;
-  let moviesRequested = false;
-  let tvRequested = false;
-  let inactivePreloadTimer: ReturnType<typeof setTimeout> | null = null;
   let activeMoveModal: DomainMoveModalController | null = null;
   let activeSyncModal: SyncModalController | null = null;
   const showMoveCardOnHome = shouldShowDomainMoveCard();
-  const hasLeadingMoveCard = () => showMoveCardOnHome;
 
   const handleOpenMoveModal = (triggerEl?: HTMLElement | null) => {
     if (signal.aborted || activeMoveModal || activeSyncModal) return;
@@ -251,42 +247,21 @@ export function mount(container: HTMLElement): ViewCleanup {
     );
   };
 
-  const setPage = (nextPageVal: number) => {
-    page = nextPageVal;
-    try {
-      sessionStorage.setItem(getStorageKey(), String(nextPageVal));
-    } catch {}
-    renderGrid();
-  };
-
-  const goPrev = () => {
-    if (page > 0) setPage(page - 1);
-  };
-
-  const goNext = () => {
-    const activeItems = mediaType === "movie" ? trendingMovies : trendingTV;
-    const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalCount = activeItems.length + (hasLeadingMoveCard() ? 1 : 0);
-    const totalPages = Math.ceil(totalCount / itemsPerPage);
-    if (page < totalPages - 1) setPage(page + 1);
-  };
+  const goPrev = () => { if (!loading && page > 1) void loadPage(page - 1); };
+  const goNext = () => { if (!loading && page < totalPages) void loadPage(page + 1); };
 
   prevBtn.addEventListener("click", goPrev, { signal });
   nextBtn.addEventListener("click", goNext, { signal });
   attachHorizontalSwipe(stage, goNext, goPrev, signal);
-  attachWheelPagination(root, goNext, goPrev, signal);
   attachGridEdgePagination(
     root,
     stage,
     () => page,
-    () => (mediaType === "movie" ? loadingMovies : loadingTV),
+    () => loading,
     goNext,
     goPrev,
     signal
   );
-
-  let errorMovies = false;
-  let errorTV = false;
 
   function renderGrid() {
     if (signal.aborted) return;
@@ -295,61 +270,34 @@ export function mount(container: HTMLElement): ViewCleanup {
       gridRenderAbort = null;
     }
 
-    const activeItems = mediaType === "movie" ? trendingMovies : trendingTV;
-    const loading = mediaType === "movie" ? loadingMovies : loadingTV;
-    const hasError = mediaType === "movie" ? errorMovies : errorTV;
-    const includeMoveCard = hasLeadingMoveCard();
-    const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalCount = activeItems.length + (includeMoveCard ? 1 : 0);
-    const totalPages = Math.ceil(totalCount / itemsPerPage);
-
-    if (page >= totalPages && totalPages > 0) {
-      page = Math.max(0, totalPages - 1);
-      try {
-        sessionStorage.setItem(getStorageKey(), String(page));
-      } catch {}
-    }
-
-    prevBtn.disabled = loading || page <= 0;
-    nextBtn.disabled = loading || page >= totalPages - 1;
-
-    grid.className = cn(
-      "media-grid",
-      GRID_COLS_CLASS[gridState.colsPerRow] || "grid-cols-6",
-      GRID_ROWS_CLASS[gridState.rowsPerPage] || "grid-rows-2"
-    );
-    grid.style.maxHeight = gridState.maxGridHeight
-      ? `${gridState.maxGridHeight}px`
-      : "";
-
+    prevBtn.disabled = loading || page <= 1;
+    nextBtn.disabled = loading || page >= totalPages;
+    pageLabel.textContent = totalPages ? `${page} / ${totalPages}` : String(page);
+    grid.className = cn("media-grid", "home-grid", GRID_COLS_CLASS[gridState.colsPerRow]);
     if (loading) {
-      renderSkeletonCards(grid, itemsPerPage);
+      renderSkeletonCards(grid, 20);
       return;
     }
 
-    if (activeItems.length === 0) {
+    if (items.length === 0) {
       const emptyWrap = document.createElement("div");
       emptyWrap.className = "empty-state";
       emptyWrap.style.gridColumn = "1 / -1";
       emptyWrap.innerHTML = hasError
         ? `<p class="empty-state-title">${t("home.errorTitle")}</p><p class="empty-state-desc">${t("home.errorDesc")}</p>`
         : `<p class="empty-state-title">${t("home.emptyTitle")}</p><p class="empty-state-desc">${t("home.emptyDesc")}</p>`;
+      if (hasError) {
+        const retry = document.createElement("button");
+        retry.textContent = getLang() === "zh" ? "重试" : "Retry";
+        retry.onclick = () => void loadPage(page);
+        emptyWrap.append(retry);
+      }
       grid.replaceChildren(emptyWrap);
       return;
     }
 
     gridRenderAbort = new AbortController();
-    const showMoveHere = includeMoveCard && page === 0;
-    const sliceStart = includeMoveCard
-      ? Math.max(0, page * itemsPerPage - 1)
-      : page * itemsPerPage;
-    const sliceCount = showMoveHere
-      ? Math.max(0, itemsPerPage - 1)
-      : itemsPerPage;
-    const visibleItems = activeItems.slice(sliceStart, sliceStart + sliceCount);
-    const renderedCount = (showMoveHere ? 1 : 0) + visibleItems.length;
-    const placeholderCount = Math.max(0, itemsPerPage - renderedCount);
-
+    const showMoveHere = showMoveCardOnHome && page === 1;
     const frag = document.createDocumentFragment();
     if (showMoveHere) {
       const moveCard = createDomainMoveCard({
@@ -358,7 +306,7 @@ export function mount(container: HTMLElement): ViewCleanup {
       });
       frag.appendChild(moveCard);
     }
-    visibleItems.forEach((item, index) => {
+    items.forEach((item, index) => {
       frag.appendChild(
         createMediaCard({
           item,
@@ -368,106 +316,44 @@ export function mount(container: HTMLElement): ViewCleanup {
         })
       );
     });
-    appendGridPlaceholders(frag, placeholderCount);
     grid.replaceChildren(frag);
   }
 
-  function loadMovies(cat: string): Promise<void> {
-    moviesRequested = true;
-    if (movieFetchAbort) {
-      movieFetchAbort.abort();
-      movieFetchAbort = null;
+  async function loadPage(next: number) {
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    page = next;
+    remember("home_browse_page", String(page));
+    loading = true;
+    hasError = false;
+    stage.scrollTop = 0;
+    renderGrid();
+    const params = new URLSearchParams({ type: mediaType, region, lang: getLang(),
+      genre: mediaType === "movie" ? movieCategory : tvCategory, page: String(page) });
+    try {
+      const res = await fetch(`/api/tmdb/browse?${params}`, { signal: request.signal });
+      if (!res.ok) throw new Error("Browse request failed");
+      const data = await res.json();
+      if (request.signal.aborted) return;
+      if (!Array.isArray(data.results)) throw new Error("Invalid browse response");
+      items = data.results;
+      totalPages = data.total_pages;
+    } catch {
+      if (request.signal.aborted) return;
+      items = [];
+      totalPages = 0;
+      hasError = true;
+    } finally {
+      if (!request.signal.aborted) {
+        loading = false;
+        renderGrid();
+      }
     }
-    errorMovies = false;
-    const cached = api.getCachedTrendingMovies(cat);
-    if (cached) {
-      trendingMovies = cached;
-      loadingMovies = false;
-      if (mediaType === "movie") renderGrid();
-      return Promise.resolve();
-    }
-    movieFetchAbort = new AbortController();
-    const reqSignal = movieFetchAbort.signal;
-    trendingMovies = [];
-    loadingMovies = true;
-    if (mediaType === "movie") renderGrid();
-
-    return api
-      .getTrendingMovies(cat, reqSignal)
-      .then((data) => {
-        if (signal.aborted || reqSignal.aborted) return;
-        trendingMovies = data;
-        errorMovies = false;
-      })
-      .catch(() => {
-        if (signal.aborted || reqSignal.aborted) return;
-        trendingMovies = [];
-        errorMovies = true;
-      })
-      .finally(() => {
-        if (!signal.aborted && !reqSignal.aborted) {
-          loadingMovies = false;
-          if (mediaType === "movie") renderGrid();
-        }
-      });
-  }
-
-  function loadTV(cat: string): Promise<void> {
-    tvRequested = true;
-    if (tvFetchAbort) {
-      tvFetchAbort.abort();
-      tvFetchAbort = null;
-    }
-    errorTV = false;
-    const cached = api.getCachedTrendingTV(cat);
-    if (cached) {
-      trendingTV = cached;
-      loadingTV = false;
-      if (mediaType === "tv") renderGrid();
-      return Promise.resolve();
-    }
-    tvFetchAbort = new AbortController();
-    const reqSignal = tvFetchAbort.signal;
-    trendingTV = [];
-    loadingTV = true;
-    if (mediaType === "tv") renderGrid();
-
-    return api
-      .getTrendingTV(cat, reqSignal)
-      .then((data) => {
-        if (signal.aborted || reqSignal.aborted) return;
-        trendingTV = data;
-        errorTV = false;
-      })
-      .catch(() => {
-        if (signal.aborted || reqSignal.aborted) return;
-        trendingTV = [];
-        errorTV = true;
-      })
-      .finally(() => {
-        if (!signal.aborted && !reqSignal.aborted) {
-          loadingTV = false;
-          if (mediaType === "tv") renderGrid();
-        }
-      });
   }
 
   updateControlWidths();
-  renderGrid();
-  const activeLoad =
-    mediaType === "movie"
-      ? loadMovies(movieCategory)
-      : loadTV(tvCategory);
-  void activeLoad.finally(() => {
-    if (signal.aborted) return;
-    inactivePreloadTimer = setTimeout(() => {
-      inactivePreloadTimer = null;
-      if (signal.aborted) return;
-      if (!tvRequested) void loadTV(tvCategory);
-      if (!moviesRequested) void loadMovies(movieCategory);
-    }, 150);
-  });
-
+  void loadPage(page);
   return {
     destroy() {
       activeMoveModal?.destroy();
@@ -475,13 +361,8 @@ export function mount(container: HTMLElement): ViewCleanup {
       activeSyncModal?.destroy();
       activeSyncModal = null;
       ac.abort();
-      if (inactivePreloadTimer !== null) {
-        clearTimeout(inactivePreloadTimer);
-        inactivePreloadTimer = null;
-      }
+      pending?.abort();
       gridRenderAbort?.abort();
-      movieFetchAbort?.abort();
-      tvFetchAbort?.abort();
       container.replaceChildren();
     },
   };

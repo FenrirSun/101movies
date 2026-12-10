@@ -383,7 +383,7 @@ export function isIncompatibleVodCategory(
 ): boolean {
   const t = toSimplifiedChinese(String(typeName || "")).trim();
   if (!t) return false;
-  if (/(解说|预告|短剧|爽剧|爽文|漫剧|福利|伦理|论理)/.test(t)) return true;
+  if (/(解说|预告|短剧|爽剧|爽文|漫剧)/.test(t)) return true;
   if (mediaType === "tv") {
     return /^(?:动作|剧情|喜剧|爱情|科幻|恐怖|战争|犯罪|悬疑|奇幻|冒险|灾难|惊悚|武侠|历史|古装|动画|动漫|纪录)片$|电影|纪录片/.test(
       t
