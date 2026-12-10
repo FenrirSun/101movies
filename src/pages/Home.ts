@@ -1,11 +1,4 @@
-import {
-  createDomainMoveCard,
-  openDomainMoveModal,
-  shouldShowDomainMoveCard,
-  type DomainMoveModalController,
-} from "../components/DomainMoveCard";
 import { createMediaCard } from "../components/MediaCard";
-import { openSyncModal, type SyncModalController } from "../components/SyncModal";
 import { getLang, getLocalizedCategories, t } from "../i18n";
 import { icons } from "../icons";
 import { MediaItem, normalizeCategoryId } from "../types";
@@ -99,9 +92,8 @@ export function mount(container: HTMLElement): ViewCleanup {
       () => {
         if (mediaType === ty.id) return;
         mediaType = ty.id;
-        try {
-          sessionStorage.setItem("trending_media_type", mediaType);
-        } catch {}
+        remember("trending_media_type", mediaType);
+        updateMediaToggle();
         categoryTrack.setActive(mediaType === "movie" ? movieCategory : tvCategory, true);
         void loadPage(1);
       },
@@ -197,26 +189,6 @@ export function mount(container: HTMLElement): ViewCleanup {
   container.replaceChildren(root);
 
   let gridRenderAbort: AbortController | null = null;
-  let activeMoveModal: DomainMoveModalController | null = null;
-  let activeSyncModal: SyncModalController | null = null;
-  const showMoveCardOnHome = shouldShowDomainMoveCard();
-
-  const handleOpenMoveModal = (triggerEl?: HTMLElement | null) => {
-    if (signal.aborted || activeMoveModal || activeSyncModal) return;
-    activeMoveModal = openDomainMoveModal({
-      onClose: () => {
-        activeMoveModal = null;
-        triggerEl?.focus({ preventScroll: true });
-      },
-      onOpenSync: () => {
-        activeMoveModal = null;
-        activeSyncModal = openSyncModal(() => {
-          activeSyncModal = null;
-          triggerEl?.focus({ preventScroll: true });
-        });
-      },
-    });
-  };
 
   const updateMediaToggle = (animate = true) => {
     const tabW = gridState.isMobileView ? 72 : 88;
@@ -297,21 +269,13 @@ export function mount(container: HTMLElement): ViewCleanup {
     }
 
     gridRenderAbort = new AbortController();
-    const showMoveHere = showMoveCardOnHome && page === 1;
     const frag = document.createDocumentFragment();
-    if (showMoveHere) {
-      const moveCard = createDomainMoveCard({
-        onOpen: () => handleOpenMoveModal(moveCard),
-        signal: gridRenderAbort.signal,
-      });
-      frag.appendChild(moveCard);
-    }
     items.forEach((item, index) => {
       frag.appendChild(
         createMediaCard({
           item,
           colsPerRow: gridState.colsPerRow,
-          isPriority: index + (showMoveHere ? 1 : 0) < gridState.colsPerRow,
+          isPriority: index < gridState.colsPerRow,
           signal: gridRenderAbort!.signal,
         })
       );
@@ -356,10 +320,6 @@ export function mount(container: HTMLElement): ViewCleanup {
   void loadPage(page);
   return {
     destroy() {
-      activeMoveModal?.destroy();
-      activeMoveModal = null;
-      activeSyncModal?.destroy();
-      activeSyncModal = null;
       ac.abort();
       pending?.abort();
       gridRenderAbort?.abort();

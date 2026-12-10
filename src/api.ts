@@ -968,7 +968,7 @@ function buildRankingsPath(
     resolved && resolved !== "all"
       ? `&genre=${encodeURIComponent(resolved)}`
       : "";
-  return `/api/tmdb/discover/${type}?year=${year}${genreQuery}&v=7`;
+  return `/api/tmdb/discover/${type}?year=${year}${genreQuery}&lang=${isZh() ? "zh" : "en"}&v=8`;
 }
 
 function normalizeSearchQuery(query: string): {
@@ -1025,12 +1025,12 @@ export const api = {
     year: number,
     genre?: string
   ): MediaItem[] | undefined {
-    const cacheKey = `${type}_${year}_${getEffectiveCacheKey(genre)}`;
+    const cacheKey = buildRankingsPath(type, year, genre);
     const ram = rankingsCache.get(cacheKey);
     if (ram) return ram;
     const disk = readPersistentCache<MediaItem[]>(
       "local",
-      buildRankingsPath(type, year, genre)
+      cacheKey
     );
     if (disk && disk.length > 0) {
       setBoundedCache(rankingsCache, cacheKey, disk, 80);
@@ -1229,7 +1229,6 @@ export const api = {
     genre?: string,
     signal?: AbortSignal
   ): Promise<MediaItem[]> {
-    const cacheKey = `${type}_${year}_${getEffectiveCacheKey(genre)}`;
     const apiPath = buildRankingsPath(type, year, genre);
     const cached = this.getCachedRankings(type, year, genre);
     if (cached) return cached;
@@ -1241,7 +1240,7 @@ export const api = {
     );
     const items: MediaItem[] = data.results || [];
     if (items.length > 0) {
-      setBoundedCache(rankingsCache, cacheKey, items, 80);
+      setBoundedCache(rankingsCache, apiPath, items, 80);
       const rankingsTtl =
         year < new Date().getFullYear() ? PAST_RANKINGS_TTL_MS : RANKINGS_TTL_MS;
       writePersistentCache("local", apiPath, items, rankingsTtl);

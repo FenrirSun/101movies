@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { browsePage } from "./functions/_shared/browse";
+import { browsePage, rankingsPage } from "./functions/_shared/browse";
 import express from "express";
 import fs from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -59,8 +59,11 @@ async function startServer() {
 
   app.use(express.json());
 
-  app.get("/api/tmdb/browse", async (req, res) => {
-    const response = await browsePage(new URL(req.originalUrl, "http://localhost").searchParams, TMDB_API_KEY);
+  app.get(["/api/tmdb/browse", "/api/tmdb/discover/:type"], async (req, res) => {
+    const query = new URL(req.originalUrl, "http://localhost").searchParams;
+    const response = req.params.type
+      ? await rankingsPage(req.params.type, query, TMDB_API_KEY)
+      : await browsePage(query, TMDB_API_KEY);
     response.headers.forEach((value, key) => res.setHeader(key, value));
     res.status(response.status).send(await response.text());
   });
@@ -179,37 +182,6 @@ async function startServer() {
   app.get("/api/tmdb/tv/:id", (req, res) => {
     sendMediaDetails("tv", req.params.id, res);
   });
-  app.get("/api/tmdb/discover/:type", async (req, res) => {
-    const type = req.params.type === "tv" ? "tv" : "movie";
-    const year = String(req.query.year || new Date().getFullYear());
-    const genre = req.query.genre ? String(req.query.genre).trim() : "";
-    const yearParam =
-      type === "tv"
-        ? `first_air_date_year=${encodeURIComponent(year)}`
-        : `primary_release_year=${encodeURIComponent(year)}`;
-    const genreLower = genre.toLowerCase();
-    const isHk = genreLower === "hk";
-    const isCn = genreLower === "cn";
-    const isRegional = isHk || isCn;
-    let genreParam = "";
-    if (isHk) {
-      genreParam = "&with_origin_country=HK";
-    } else if (isCn) {
-      genreParam = "&with_origin_country=CN%7CHK%7CTW";
-    } else if (genre && genre !== "all") {
-      const resolvedGenre = resolveTmdbGenre(type, genre);
-      genreParam = `&with_genres=${encodeURIComponent(resolvedGenre)}`;
-    }
-    const minVotes = isRegional ? 1 : 3;
-    const discoverMinVotes = isRegional ? 1 : 10;
-    fetchTmdb(
-      `/discover/${type}?sort_by=popularity.desc&vote_count.gte=${discoverMinVotes}&${yearParam}${genreParam}`,
-      res,
-      type,
-      minVotes
-    );
-  });
-
   let localOgFontsPromise: Promise<Uint8Array[]> | null = null;
   const loadLocalOgFonts = (): Promise<Uint8Array[]> => {
     if (localOgFontsPromise) return localOgFontsPromise;

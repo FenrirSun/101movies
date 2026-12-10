@@ -1,5 +1,5 @@
-import { MEDIA_CATEGORIES, resolveGenreId } from "../../src/types";
-import { TMDB_BASE_URL } from "./tmdb";
+import { MEDIA_CATEGORIES } from "../../src/types";
+import { isValidGenreParam, resolveTmdbGenre, TMDB_BASE_URL } from "./tmdb";
 
 export async function browsePage(query: URLSearchParams, apiKey: string): Promise<Response> {
   const type = query.get("type");
@@ -11,12 +11,34 @@ export async function browsePage(query: URLSearchParams, apiKey: string): Promis
       !MEDIA_CATEGORIES.some(c => c.id === genre)) {
     return Response.json({ error: "Invalid browse filters" }, { status: 400 });
   }
+  return fetchPage(type, apiKey, query.get("lang"), page, genre, region);
+}
+
+// 年度榜单与首页均展示 TMDB 片单，播放源在进入详情时匹配。
+export async function rankingsPage(type: string, query: URLSearchParams, apiKey: string): Promise<Response> {
+  const year = query.get("year")?.trim() || String(new Date().getUTCFullYear());
+  const genre = query.get("genre")?.trim().toLowerCase() || "all";
+  if ((type !== "movie" && type !== "tv") || !/^(19|20)\d{2}$/.test(year) || !isValidGenreParam(genre)) {
+    return Response.json({ error: "Invalid ranking filters" }, { status: 400 });
+  }
+  return fetchPage(type, apiKey, query.get("lang"), 1, genre, "", year);
+}
+
+async function fetchPage(
+  type: "movie" | "tv",
+  apiKey: string,
+  lang: string | null,
+  page: number,
+  genre: string,
+  region: string,
+  year?: string
+): Promise<Response> {
   if (!apiKey) return Response.json({ error: "TMDB unavailable" }, { status: 503 });
-  const country = region || (genre === "hk" ? "HK" : "");
-  const discover = Boolean(country || genre !== "all");
+  const country = region || (genre === "hk" ? "HK" : genre === "cn" ? "CN|HK|TW" : "");
+  const discover = Boolean(year || country || genre !== "all");
   const endpoint = discover ? `/discover/${type}` : `/trending/${type}/week`;
   const params = new URLSearchParams({
-    page: String(page), language: query.get("lang") === "zh" ? "zh-CN" : "en-US",
+    page: String(page), language: lang === "zh" ? "zh-CN" : "en-US",
     api_key: apiKey,
   });
   if (discover) {
@@ -24,7 +46,10 @@ export async function browsePage(query: URLSearchParams, apiKey: string): Promis
     params.set(type === "movie" ? "primary_release_date.lte" : "first_air_date.lte",
       new Date().toISOString().slice(0, 10));
     if (country) params.set("with_origin_country", country);
-    if (genre !== "all" && genre !== "hk") params.set("with_genres", resolveGenreId(type, genre));
+    if (year) params.set(type === "movie" ? "primary_release_year" : "first_air_date_year", year);
+    if (genre !== "all" && genre !== "hk" && genre !== "cn") {
+      params.set("with_genres", resolveTmdbGenre(type, genre));
+    }
   }
   try {
     const res = await fetch(`${TMDB_BASE_URL}${endpoint}?${params}`, { signal: AbortSignal.timeout(8000) });

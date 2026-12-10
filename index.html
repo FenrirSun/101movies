@@ -147,7 +147,7 @@
           var rCat = normCat(ss("rankings_genre")) || "all";
           var rr = resolveGenre(rt, rCat);
           var rq = rr && rr !== "all" ? "&genre=" + encodeURIComponent(rr) : "";
-          kick("/api/tmdb/discover/" + rt + "?year=" + ry + rq + "&v=7");
+          kick("/api/tmdb/discover/" + rt + "?year=" + ry + rq + "&lang=" + (isZhLang ? "zh" : "en") + "&v=8");
         } else {
           var pm = p.match(/^\/player\/(movie|tv)\/(\d+)$/);
           if (pm) {

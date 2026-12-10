@@ -1,12 +1,5 @@
 import { api } from "../api";
-import {
-  createDomainMoveCard,
-  openDomainMoveModal,
-  shouldShowDomainMoveCard,
-  type DomainMoveModalController,
-} from "../components/DomainMoveCard";
 import { createMediaCard } from "../components/MediaCard";
-import { openSyncModal, type SyncModalController } from "../components/SyncModal";
 import { getLocalizedCategories, t } from "../i18n";
 import { MEDIA_CATEGORIES, MediaItem, normalizeCategoryId } from "../types";
 import {
@@ -188,26 +181,6 @@ export function mount(container: HTMLElement): ViewCleanup {
   let hasError = false;
   let gridRenderAbort: AbortController | null = null;
   let fetchAbort: AbortController | null = null;
-  let activeMoveModal: DomainMoveModalController | null = null;
-  let activeSyncModal: SyncModalController | null = null;
-  const showMoveCard = shouldShowDomainMoveCard();
-
-  const handleOpenMoveModal = (triggerEl?: HTMLElement | null) => {
-    if (signal.aborted || activeMoveModal || activeSyncModal) return;
-    activeMoveModal = openDomainMoveModal({
-      onClose: () => {
-        activeMoveModal = null;
-        triggerEl?.focus({ preventScroll: true });
-      },
-      onOpenSync: () => {
-        activeMoveModal = null;
-        activeSyncModal = openSyncModal(() => {
-          activeSyncModal = null;
-          triggerEl?.focus({ preventScroll: true });
-        });
-      },
-    });
-  };
 
   const updateMediaToggle = (animate = true) => {
     const tabW = gridState.isMobileView ? 72 : 88;
@@ -252,8 +225,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   const goNext = () => {
     if (loading) return;
     const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalCount = items.length + (showMoveCard ? 1 : 0);
-    const totalPages = Math.ceil(totalCount / itemsPerPage);
+    const totalPages = Math.ceil(items.length / itemsPerPage);
     if (page < totalPages - 1) setPage(page + 1);
   };
 
@@ -277,8 +249,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     }
 
     const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalCount = items.length + (showMoveCard ? 1 : 0);
-    const totalPages = Math.ceil(totalCount / itemsPerPage);
+    const totalPages = Math.ceil(items.length / itemsPerPage);
     if (page >= totalPages && totalPages > 0) {
       savePage(Math.max(0, totalPages - 1));
     }
@@ -317,36 +288,21 @@ export function mount(container: HTMLElement): ViewCleanup {
     }
 
     gridRenderAbort = new AbortController();
-    const showMoveHere = showMoveCard && page === 0;
-    const sliceStart = showMoveCard
-      ? Math.max(0, page * itemsPerPage - 1)
-      : page * itemsPerPage;
-    const sliceCount = showMoveHere
-      ? Math.max(0, itemsPerPage - 1)
-      : itemsPerPage;
-    const displayedItems = items.slice(sliceStart, sliceStart + sliceCount);
-    const renderedCount = (showMoveHere ? 1 : 0) + displayedItems.length;
-
+    const sliceStart = page * itemsPerPage;
+    const displayedItems = items.slice(sliceStart, sliceStart + itemsPerPage);
     const frag = document.createDocumentFragment();
-    if (showMoveHere) {
-      const moveCard = createDomainMoveCard({
-        onOpen: () => handleOpenMoveModal(moveCard),
-        signal: gridRenderAbort.signal,
-      });
-      frag.appendChild(moveCard);
-    }
     displayedItems.forEach((item, index) => {
       frag.appendChild(
         createMediaCard({
           item,
           rank: sliceStart + index + 1,
           colsPerRow: gridState.colsPerRow,
-          isPriority: index + (showMoveHere ? 1 : 0) < gridState.colsPerRow,
+          isPriority: index < gridState.colsPerRow,
           signal: gridRenderAbort!.signal,
         })
       );
     });
-    appendGridPlaceholders(frag, Math.max(0, itemsPerPage - renderedCount));
+    appendGridPlaceholders(frag, Math.max(0, itemsPerPage - displayedItems.length));
     grid.replaceChildren(frag);
     stage.replaceChildren(grid);
   }
@@ -403,10 +359,6 @@ export function mount(container: HTMLElement): ViewCleanup {
 
   return {
     destroy() {
-      activeMoveModal?.destroy();
-      activeMoveModal = null;
-      activeSyncModal?.destroy();
-      activeSyncModal = null;
       ac.abort();
       gridRenderAbort?.abort();
       fetchAbort?.abort();
