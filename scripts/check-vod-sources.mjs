@@ -4,11 +4,11 @@
  *
  * 候选源输入方式（按优先级，支持合并去重）：
  *   1. 环境变量 CANDIDATE_FEED_URL：一个或多个远程 JSON 地址（逗号或换行分隔）
- *      兼容格式：数组 [...]、{ data: [...] }、{ sites: [...] }、{ list: [...] }、{ items: [...] }
+ *      兼容格式：数组 [...]、{ resources: [...] }、{ data: [...] }、{ sites: [...] }、{ list: [...] }、{ items: [...] }
  *   2. 环境变量 CANDIDATE_VOD_JSON：直接传入 JSON 字符串
  *   3. 本地文件：--input <path> 或默认 .local/candidate-sources.json
  *
- * 写入 Cloudflare KV 所需环境变量（未传 --dry-run 且三项齐全时自动推送）：
+ * 写入 Cloudflare KV 所需环境变量（除 --dry-run 外均必填）：
  *   - CF_ACCOUNT_ID
  *   - CF_API_TOKEN         (需具备 Workers KV Storage:Edit 权限)
  *   - CF_KV_NAMESPACE_ID
@@ -25,6 +25,7 @@
  *   - CONCURRENCY             (默认: 8)
  */
 
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -172,7 +173,7 @@ function inspectPlayableStreams(vodPlayFrom, vodPlayUrl) {
 function extractEntriesFromPayload(payload) {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== "object") return [];
-  for (const key of ["data", "sites", "list", "items", "sources"]) {
+  for (const key of ["resources", "data", "sites", "list", "items", "sources"]) {
     if (Array.isArray(payload[key])) {
       return payload[key];
     }
@@ -183,13 +184,9 @@ function extractEntriesFromPayload(payload) {
 function parseCandidateEntry(entry) {
   if (!entry || typeof entry !== "object") return null;
 
-  if (entry.enabled === false || entry.online === false) return null;
-  if (
-    typeof entry.status === "string" &&
-    /^(offline|down|dead|disabled|error|fail)/i.test(entry.status.trim())
-  ) {
-    return null;
-  }
+  // 上游的 down / offline 描述主页状态，播放 API 另行实测。
+  if (entry.enabled === false || entry.disabled === true ||
+      String(entry.status || "").trim().toLowerCase() === "disabled") return null;
 
   const rawApi =
     entry.api ||
@@ -227,6 +224,7 @@ function parseCandidateEntry(entry) {
 
 async function loadRawCandidates(opts, timeoutMs) {
   const collected = [];
+  const feedTimestamps = [];
 
   // 1. 远程 JSON Feed（支持逗号或换行分隔多个 URL）
   const feedEnv = (process.env.CANDIDATE_FEED_URL || "").trim();
@@ -236,7 +234,20 @@ async function loadRawCandidates(opts, timeoutMs) {
       .map((u) => u.trim())
       .filter((u) => /^https?:\/\//i.test(u));
 
-    for (const feedUrl of feedUrls) {
+    // 兼容已配置在 GitHub Secret 中的旧地址，同时保留其他自定义订阅。
+    const feeds = new Set();
+    for (const raw of feedUrls) {
+      if (!URL.canParse(raw)) {
+        console.warn("[feed] 跳过格式无效的订阅地址");
+        continue;
+      }
+      const url = new URL(raw);
+      if (url.hostname === "mylazily.github.io" && url.pathname === "/ziyuanzhan/data/online.json") {
+        url.pathname = "/ziyuanzhan/data/latest.json";
+      }
+      feeds.add(url.href);
+    }
+    for (const feedUrl of feeds) {
       try {
         const res = await fetch(feedUrl, {
           headers: DEFAULT_HEADERS,
@@ -247,6 +258,14 @@ async function loadRawCandidates(opts, timeoutMs) {
           continue;
         }
         const json = await res.json();
+        if (typeof json?.timestamp === "string") {
+          const time = Date.parse(json.timestamp.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/, "$1T$2Z"));
+          if (Number.isFinite(time)) {
+            const stale = Date.now() - time > 12 * 3600000;
+            feedTimestamps.push({ timestamp: new Date(time).toISOString(), stale });
+            if (stale) console.warn("[feed] 数据已超过 12 小时，继续逐站实测");
+          }
+        }
         const entries = extractEntriesFromPayload(json);
         console.log(`[feed] 从远程列表读取 ${entries.length} 条记录`);
         collected.push(...entries);
@@ -301,7 +320,7 @@ async function loadRawCandidates(opts, timeoutMs) {
     parsedCandidates.push(item);
   }
 
-  return parsedCandidates;
+  return { candidates: parsedCandidates, feedTimestamps };
 }
 
 async function fetchJsonTimed(url, timeoutMs) {
@@ -492,7 +511,7 @@ function makeStableSiteId(apiUrl, fallbackIndex, usedIds) {
   return candidate;
 }
 
-// 使用与首页相同的中文片单。每类取三部周榜作品，再各取一部中、日、韩热门作品。
+// 使用与首页相同的中文片单。每类取六部周榜作品，再各取两部中、日、韩热门作品。
 async function loadSamples(origin, timeoutMs) {
   const today = new Date().toISOString().slice(0, 10);
   const samples = [];
@@ -510,7 +529,7 @@ async function loadSamples(origin, timeoutMs) {
       }
       const { results } = await res.json();
       if (!Array.isArray(results)) throw new Error("TMDB 片单格式异常");
-      let remaining = region ? 1 : 3;
+      let remaining = region ? 2 : 6;
       for (const item of results) {
         const title = (item.title || item.name || "").trim();
         const date = item.release_date || item.first_air_date;
@@ -549,7 +568,31 @@ async function measureCoverage(sites, samples, concurrency, timeoutMs) {
   });
 }
 
-// 优先补齐缺片；覆盖相同则看总命中数、搜索延迟，最后用原健康分打破平局。
+// 按候选 API 标识累计近期表现，避免服务器编号随排名变化后串用历史。
+function updateHistory(candidates, results, previous, sampleCount, maxLatencyMs) {
+  const history = {};
+  results.forEach((site, index) => {
+    const key = createHash("sha256").update(candidates[index].candidateApis[0]).digest("hex");
+    const last = previous[key];
+    const success = site.ok ? 1 - (site.errors || 0) / (sampleCount || 1) : 0;
+    const stability = 0.75 * (last?.stability ?? 0.5) + 0.25 * success;
+    const coverage = sampleCount ? (site.hits?.length || 0) / sampleCount : null;
+    history[key] = {
+      stability: Number(stability.toFixed(4)),
+      consecutiveFailures: success ? 0 : (last?.consecutiveFailures || 0) + 1,
+      coverage,
+      searchLatencyMs: site.searchLatencyMs ?? null,
+    };
+    if (site.ok && sampleCount) {
+      const speed = Math.max(0, 1 - site.searchLatencyMs / maxLatencyMs);
+      site.stability = history[key].stability;
+      site.score = 50 * coverage + 25 * stability + 15 * speed + 10 * site.playableRatio;
+    }
+  });
+  return history;
+}
+
+// 首选源按命中数排序，后续优先补齐缺片，新增覆盖相同则比较综合分。
 function selectSites(sites, maxSites) {
   const remaining = [...sites];
   const covered = new Set();
@@ -559,7 +602,7 @@ function selectSites(sites, maxSites) {
       site.added = site.hits.filter(id => !covered.has(id)).length;
     }
     remaining.sort((a, b) =>
-      b.added - a.added || b.hits.length - a.hits.length ||
+      b.added - a.added || b.score - a.score ||
       a.errors - b.errors || a.searchLatencyMs - b.searchLatencyMs ||
       computeRankScore(b) - computeRankScore(a)
     );
@@ -596,27 +639,59 @@ function maskUrl(rawUrl) {
   }
 }
 
-async function putCloudflareKv({ accountId, apiToken, namespaceId, key, value }) {
-  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
-    accountId
-  )}/storage/kv/namespaces/${encodeURIComponent(
-    namespaceId
-  )}/values/${encodeURIComponent(key)}`;
-
-  const res = await fetch(endpoint, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${apiToken}`,
-      "Content-Type": "text/plain; charset=utf-8",
-    },
-    body: value,
-    signal: AbortSignal.timeout(15000),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Cloudflare KV PUT ${key} 失败 (HTTP ${res.status}): ${errText}`);
+function createKvClient() {
+  const account = process.env.CF_ACCOUNT_ID?.trim();
+  const token = process.env.CF_API_TOKEN?.trim();
+  const namespace = process.env.CF_KV_NAMESPACE_ID?.trim();
+  if (!account || !token || !namespace) {
+    throw new Error("正式同步需要 CF_ACCOUNT_ID、CF_API_TOKEN、CF_KV_NAMESPACE_ID，试跑请使用 --dry-run");
   }
+  const active = process.env.VOD_SITES_KV_KEY?.trim() || "vod_sites_json";
+  const prefix = active === "vod_sites_json" ? "vod_sites" : active;
+  const keys = {
+    active,
+    backup: prefix + "_backup",
+    history: prefix + "_history",
+    report: process.env.VOD_SITES_REPORT_KV_KEY?.trim() || "vod_sites_report",
+  };
+  if (new Set(Object.values(keys)).size !== 4) throw new Error("KV 键名冲突");
+  const base = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}` +
+    `/storage/kv/namespaces/${encodeURIComponent(namespace)}/values/`;
+
+  async function request(key, method, body) {
+    const res = await fetch(base + encodeURIComponent(key), {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/plain; charset=utf-8" },
+      body,
+      signal: AbortSignal.timeout(15000),
+    });
+    if (method === "GET" && res.status === 404) return null;
+    if (!res.ok) throw new Error(`KV ${method} ${key} 失败 (HTTP ${res.status})`);
+    if (method === "GET") return res.text();
+    if (!(await res.json()).success) throw new Error(`KV 写入失败：${key}`);
+  }
+
+  async function read(key) {
+    const raw = await request(key, "GET");
+    return raw === null ? null : JSON.parse(raw);
+  }
+
+  async function writeVerified(key, data) {
+    const value = JSON.stringify(data);
+    await request(key, "PUT", value);
+    // KV 跨节点传播存在延迟。只重试读取，避免反复覆盖新值。
+    const delays = [0, 2000, 5000, 15000, 40000];
+    for (const delay of delays) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      try {
+        if (await request(key, "GET") === value) return;
+      } catch (error) {
+        if (delay === delays.at(-1)) throw error;
+      }
+    }
+    throw new Error(`KV ${key} 回读与提交值不一致，请检查线上值和备份`);
+  }
+  return { keys, read, writeVerified };
 }
 
 async function writeGithubSummary(summary) {
@@ -627,21 +702,22 @@ async function writeGithubSummary(summary) {
     "## 101Movies VOD 视频源巡检报告",
     "",
     `- **更新时间 (UTC)**：\`${summary.updatedAt}\``,
+    ...summary.feedTimestamps.map(feed => `- 上游数据时间 ${feed.timestamp}${feed.stale ? "（超过 12 小时）" : ""}`),
     `- **候选总数**：${summary.totalCandidates}`,
     `- **校验通过**：${summary.passedCount}，**最终启用**：${summary.selectedCount}`,
-    `- **KV 推送状态**：${summary.kvPushed ? "✅ 已更新 Cloudflare KV" : "⏭️ 未推送（Dry-Run 或未配置 KV 凭据）"}`,
+    `- **KV 推送状态**：${summary.kvPushed ? "✅ 已写入并回读校验" : "未完成发布（试跑或保护条件触发）"}`,
     "",
     summary.sampleCount
       ? `- **TMDB 命中**：快速探测源 ${summary.fastCoverage}/${summary.sampleCount}，全部入选源 ${summary.coverage}/${summary.sampleCount}`
       : "- 未配置片单地址，按健康分排序",
     "",
-    "| # | 站点名称 | 命中 | 新增 | 查询错误 | 延迟 | 片库规模 | M3U8 | FastProbe | Tier |",
-    "| - | :--- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: |",
+    "| # | 站点名称 | 综合分 | 稳定性 | 命中 | 新增 | 查询错误 | 延迟 | 片库规模 | M3U8 | FastProbe | Tier |",
+    "| - | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: |",
   ];
 
   for (const s of summary.selectedDetails) {
     lines.push(
-      `| ${s.serverNumber} | ${s.name.replace(/\|/g, "/")} | ${s.hits ?? "-"} | ${s.added ?? "-"} | ${s.errors ?? "-"} | ${s.latencyMs} ms | ${
+      `| ${s.serverNumber} | ${s.name.replace(/\|/g, "/")} | ${s.score ?? "-"} | ${s.stability ?? "-"} | ${s.hits ?? "-"} | ${s.added ?? "-"} | ${s.errors ?? "-"} | ${s.latencyMs} ms | ${
         s.totalCatalog || "-"
       } | ${s.hasM3u8 ? "✅" : "MP4"} | ${s.fastProbe ? "⚡" : "-"} | ${s.tier} |`
     );
@@ -659,6 +735,13 @@ async function writeGithubSummary(summary) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const kv = opts.dryRun ? null : createKvClient();
+  const [current, previous] = kv
+    ? await Promise.all([kv.read(kv.keys.active), kv.read(kv.keys.history)])
+    : [null, null];
+  if (current !== null && (!Array.isArray(current) || current.some(site => !site?.api))) {
+    throw new Error("线上配置格式异常，停止更新以保护备份");
+  }
   const timeoutMs = getEnvInt("PROBE_TIMEOUT_MS", 5000, 1000, 20000);
   const maxLatencyMs = getEnvInt("MAX_LATENCY_MS", 4500, 500, 20000);
   const maxSites = getEnvInt("MAX_SITES", 10, 1, 20);
@@ -668,7 +751,7 @@ async function main() {
 
   const origin = process.env.VOD_BROWSE_ORIGIN?.trim();
   const samples = origin ? await loadSamples(origin, Math.max(timeoutMs, 10000)) : [];
-  const candidates = await loadRawCandidates(opts, timeoutMs);
+  const { candidates, feedTimestamps } = await loadRawCandidates(opts, timeoutMs);
   if (candidates.length === 0) {
     console.error(
       "未获取到任何候选视频源。请配置 CANDIDATE_FEED_URL、CANDIDATE_VOD_JSON，或提供 .local/candidate-sources.json。"
@@ -704,12 +787,12 @@ async function main() {
   const ranked = Array.from(passedMap.values()).sort(
     (a, b) => computeRankScore(b) - computeRankScore(a)
   );
-  let selected = ranked.slice(0, maxSites);
   if (samples.length && ranked.length) {
     console.log(`[coverage] 使用 ${samples.length} 部 TMDB 作品检测 ${ranked.length} 个健康源`);
     await measureCoverage(ranked, samples, concurrency, timeoutMs);
-    selected = selectSites(ranked, maxSites);
   }
+  const history = updateHistory(candidates, probeResults, previous || {}, samples.length, maxLatencyMs);
+  const selected = samples.length ? selectSites(ranked, maxSites) : ranked.slice(0, maxSites);
   const coverage = new Set(selected.flatMap(site => site.hits || [])).size;
   const fastCoverage = new Set(selected.slice(0, fastProbeCount).flatMap(site => site.hits || [])).size;
 
@@ -727,6 +810,7 @@ async function main() {
   const updatedAt = new Date().toISOString();
   const report = {
     updatedAt,
+    feedTimestamps,
     sampleCount: samples.length,
     sampleIds: samples.map(sample => sample.id),
     coverage,
@@ -740,6 +824,8 @@ async function main() {
       id: vodSites[idx].id,
       name: item.name,
       host: maskUrl(item.api),
+      score: item.score === undefined ? undefined : Number(item.score.toFixed(2)),
+      stability: item.stability,
       hits: item.hits?.length,
       added: item.added,
       errors: item.errors,
@@ -764,9 +850,11 @@ async function main() {
     }
   }
 
-  if (vodSites.length < minSites) {
+  // 网络波动造成大量失败时保留现网；主动调小 MAX_SITES 仍然生效。
+  const required = Math.max(1, minSites, Math.ceil(Math.min(current?.length || 0, maxSites) / 2));
+  if (vodSites.length < required) {
     console.error(
-      `[guard] 可用源数量 (${vodSites.length}) 低于安全阈值 MIN_SITES (${minSites})，已中止更新以保护线上现有配置。`
+      `[guard] 可用源数量 (${vodSites.length}) 低于安全阈值 (${required})，已中止更新以保护线上现有配置。`
     );
     await writeGithubSummary({ ...report, kvPushed: false });
     process.exit(1);
@@ -790,45 +878,24 @@ async function main() {
     console.log(`[file] 已写入本地文件: ${outPath}`);
   }
 
-  // 推送到 Cloudflare KV
-  const cfAccountId = (process.env.CF_ACCOUNT_ID || "").trim();
-  const cfApiToken = (process.env.CF_API_TOKEN || "").trim();
-  const cfKvNamespaceId = (process.env.CF_KV_NAMESPACE_ID || "").trim();
-  const kvKey = (process.env.VOD_SITES_KV_KEY || "vod_sites_json").trim();
-  const reportKvKey = (
-    process.env.VOD_SITES_REPORT_KV_KEY || "vod_sites_report"
-  ).trim();
-
-  let kvPushed = false;
-  if (!opts.dryRun && cfAccountId && cfApiToken && cfKvNamespaceId) {
-    await putCloudflareKv({
-      accountId: cfAccountId,
-      apiToken: cfApiToken,
-      namespaceId: cfKvNamespaceId,
-      key: kvKey,
-      value: JSON.stringify(vodSites),
-    });
-    await putCloudflareKv({
-      accountId: cfAccountId,
-      apiToken: cfApiToken,
-      namespaceId: cfKvNamespaceId,
-      key: reportKvKey,
-      value: JSON.stringify(report),
-    });
-    kvPushed = true;
-    console.log(
-      `[kv] 已成功热更新 Cloudflare KV（key=${kvKey}, 共 ${vodSites.length} 个可用源）`
-    );
-  } else if (opts.dryRun) {
-    console.log("[dry-run] 已跳过 Cloudflare KV 写入。生成的配置摘要：");
-    console.table(report.selectedDetails);
+  if (kv) {
+    const { active, backup, history: historyKey, report: reportKey } = kv.keys;
+    // 扫描可能持续数分钟。若期间有人手动更改了线上配置，保留该版本。
+    if (JSON.stringify(await kv.read(active)) !== JSON.stringify(current)) {
+      throw new Error("巡检期间线上配置已变更，本轮停止发布");
+    }
+    const changed = JSON.stringify(current) !== JSON.stringify(vodSites);
+    if (changed && current?.length) await kv.writeVerified(backup, current);
+    if (changed) await kv.writeVerified(active, vodSites);
+    console.log(`[kv] 已核验线上配置，共 ${vodSites.length} 个源，配置${changed ? "已更新" : "无变化"}`);
+    await kv.writeVerified(historyKey, history);
+    await kv.writeVerified(reportKey, report);
   } else {
-    console.log(
-      "[info] 未检测到完整的 CF_ACCOUNT_ID / CF_API_TOKEN / CF_KV_NAMESPACE_ID，跳过 KV 推送。"
-    );
+    console.log("[dry-run] 未读写 Cloudflare KV，按首次巡检评分");
+    console.table(report.selectedDetails);
   }
 
-  await writeGithubSummary({ ...report, kvPushed });
+  await writeGithubSummary({ ...report, kvPushed: Boolean(kv) });
 }
 
 main().catch((err) => {

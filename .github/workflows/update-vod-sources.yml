@@ -2,8 +2,8 @@ name: Update VOD Sources (KV)
 
 on:
   schedule:
-    # 每 6 小时自动巡检一次并热更新到 Cloudflare KV
-    - cron: "0 */6 * * *"
+    # 比上游整点任务错峰 45 分钟，每 6 小时更新一次
+    - cron: "45 */6 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   check-and-sync-kv:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,9 +37,9 @@ jobs:
 
       - name: Probe VOD sources and sync to Cloudflare KV
         env:
-          # 在 GitHub Repository Secrets 中配置以下变量（任选 CANDIDATE_FEED_URL 或 CANDIDATE_VOD_JSON）
+          # 默认使用上游全量列表，也支持自定义 Feed 和内联候选源
           VOD_BROWSE_ORIGIN: ${{ vars.VOD_BROWSE_ORIGIN || 'https://101movies-4fx.pages.dev' }}
-          CANDIDATE_FEED_URL: ${{ secrets.CANDIDATE_FEED_URL }}
+          CANDIDATE_FEED_URL: ${{ secrets.CANDIDATE_FEED_URL || 'https://mylazily.github.io/ziyuanzhan/data/latest.json' }}
           CANDIDATE_VOD_JSON: ${{ secrets.CANDIDATE_VOD_JSON }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
