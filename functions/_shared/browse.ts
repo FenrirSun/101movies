@@ -15,7 +15,7 @@ export async function browsePage(query: URLSearchParams, apiKey: string): Promis
     }
   }
   if ((type !== "movie" && type !== "tv") || !Number.isInteger(page) ||
-      page < 1 || page > 500 || (region && region !== "CN|HK|TW" && !/^[A-Z]{2}$/.test(region)) ||
+      page < 1 || page > 500 || (region && region !== "HK|TW" && !/^[A-Z]{2}$/.test(region)) ||
       !MEDIA_CATEGORIES.some(c => c.id === genre)) {
     return Response.json({ error: "Invalid browse filters" }, { status: 400 });
   }

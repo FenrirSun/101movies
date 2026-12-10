@@ -8,7 +8,7 @@ export interface MediaCategoryOption {
 
 export const MEDIA_CATEGORIES: MediaCategoryOption[] = [
   { id: "all", label: "All" },
-  { id: "hk", label: "HK" },
+  { id: "hk", label: "HK / TW" },
   { id: "action", label: "Action" },
   { id: "scifi", label: "Sci-Fi" },
   { id: "comedy", label: "Comedy" },

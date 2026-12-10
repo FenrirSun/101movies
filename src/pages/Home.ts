@@ -49,7 +49,7 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
   let tvCategory =
     normalizeCategoryId(safeSessionGet("home_tv_category")) || "all";
 
-  const regionShortcut = getLang() === "zh" ? "CN|HK|TW" : "HK";
+  const regionShortcut = getLang() === "zh" ? "CN" : "HK|TW";
   let region = safeSessionGet("home_region") ||
     ((mediaType === "movie" ? movieCategory : tvCategory) === "hk" ? regionShortcut : "");
   if (movieCategory === "hk") movieCategory = "all";
@@ -202,9 +202,8 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
   if (!rankings) {
     const zh = getLang() === "zh";
     const regions = [
-      ["", "全部", "All"], ["CN|HK|TW", "大陆及港台", "CN / HK / TW"],
-      ["CN", "中国大陆", "Mainland China"], ["HK", "中国香港", "Hong Kong"],
-      ["TW", "中国台湾", "Taiwan"], ["US", "美国", "United States"], ["JP", "日本", "Japan"],
+      ["", "全部", "All"], ["CN", "大陆", "Mainland China"], ["HK|TW", "港台", "HK / TW"],
+      ["US", "美国", "United States"], ["JP", "日本", "Japan"],
       ["KR", "韩国", "South Korea"], ["GB", "英国", "United Kingdom"], ["FR", "法国", "France"],
       ["DE", "德国", "Germany"], ["IN", "印度", "India"], ["TH", "泰国", "Thailand"],
       ["CA", "加拿大", "Canada"], ["AU", "澳大利亚", "Australia"], ["IT", "意大利", "Italy"],
@@ -224,6 +223,11 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
       }
     }
     if (!years.some(item => item.id === yearRange)) yearRange = "";
+    if (region === "HK" || region === "TW" || region === "CN|HK|TW") {
+      region = region === "CN|HK|TW" ? "CN" : "HK|TW";
+      page = 1;
+      remember("home_region", region);
+    }
     if (!regions.some(([id]) => id === region)) region = "";
     const filters = document.createElement("div");
     filters.className = "home-filters";
