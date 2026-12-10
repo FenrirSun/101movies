@@ -1,3 +1,4 @@
+import { isBackKey } from "../browseRemote";
 import { isZh, t } from "../i18n";
 import { icons } from "../icons";
 import {
@@ -203,11 +204,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
   window.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
-      if (
-        e.key === "Escape" ||
-        e.keyCode === 10009 ||
-        e.key === "XF86Back"
-      ) {
+      if (!e.defaultPrevented && isBackKey(e)) {
         e.preventDefault();
         handleClose();
       }

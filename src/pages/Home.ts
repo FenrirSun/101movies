@@ -1,7 +1,9 @@
+import { focusBrowse } from "../browseRemote";
+import { api } from "../api";
 import { createMediaCard } from "../components/MediaCard";
 import { getLang, getLocalizedCategories, t } from "../i18n";
 import { icons } from "../icons";
-import { MediaItem, normalizeCategoryId } from "../types";
+import { MediaItem, TmdbResponse, normalizeCategoryId } from "../types";
 import {
   GRID_COLS_CLASS,
   applyIndicatorPosition,
@@ -22,6 +24,15 @@ const CATEGORY_PILL_WIDTH_DESKTOP = 84;
 const CATEGORY_PILL_WIDTH_MOBILE = 72;
 
 export function mount(container: HTMLElement): ViewCleanup {
+  return mountBrowse(container, "home");
+}
+
+export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): ViewCleanup {
+  const rankings = mode === "rankings";
+  const currentYear = new Date().getFullYear();
+  const savedYear = Number(safeSessionGet("rankings_year"));
+  let rankingYear = Number.isInteger(savedYear) && savedYear >= 1970 && savedYear <= currentYear ? savedYear : currentYear;
+  const typeKey = rankings ? "rankings_media_type" : "trending_media_type";
   const ac = new AbortController();
   const { signal } = ac;
 
@@ -31,7 +42,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   ];
 
   let mediaType: "movie" | "tv" =
-    safeSessionGet("trending_media_type") === "tv" ? "tv" : "movie";
+    safeSessionGet(typeKey) === "tv" ? "tv" : "movie";
   let movieCategory =
     normalizeCategoryId(safeSessionGet("home_movie_category")) || "all";
   let tvCategory =
@@ -46,7 +57,8 @@ export function mount(container: HTMLElement): ViewCleanup {
   let loading = false;
   let hasError = false;
   let totalPages = 0;
-  let page = Math.max(1, Math.min(500, Number(safeSessionGet("home_browse_page")) || 1));
+  const pageKey = () => rankings ? "rankings_page_" + mediaType + "_" + rankingYear : "home_browse_page";
+  let page = Math.max(1, Math.min(500, Number(safeSessionGet(pageKey())) || 1));
   let pending: AbortController | undefined;
   function remember(key: string, value: string) {
     try { sessionStorage.setItem(key, value); } catch {}
@@ -57,7 +69,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     (next) => {
       gridState = next;
       updateControlWidths();
-      renderGrid();
+      if (!rankings) renderGrid();
     },
     signal
   );
@@ -67,7 +79,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   root.className = "browse-page";
 
   const topBar = document.createElement("div");
-  topBar.className = "top-bar";
+  topBar.className = rankings ? "top-bar top-bar--rankings" : "top-bar";
 
   // Left: Movies / Shows toggle
   const mediaToggle = document.createElement("div");
@@ -93,9 +105,9 @@ export function mount(container: HTMLElement): ViewCleanup {
       () => {
         if (mediaType === ty.id) return;
         mediaType = ty.id;
-        remember("trending_media_type", mediaType);
+        remember(typeKey, mediaType);
         updateMediaToggle();
-        categoryTrack.setActive(mediaType === "movie" ? movieCategory : tvCategory, true);
+        if (!rankings) filterTrack.setActive(mediaType === "movie" ? movieCategory : tvCategory, true);
         void loadPage(1);
       },
       { signal }
@@ -104,20 +116,35 @@ export function mount(container: HTMLElement): ViewCleanup {
     mediaToggle.appendChild(btn);
   });
 
-  // Center: Category Switcher
+  // The same scrollable track holds either categories or individual ranking years.
   const centerWrap = document.createElement("div");
   centerWrap.className = "top-bar-center";
 
-  const categoryTrack = createPillTrack({
-    items: getLocalizedCategories(),
-    activeId: mediaType === "movie" ? movieCategory : tvCategory,
+  const filterTrack = createPillTrack({
+    items: rankings
+      ? Array.from({ length: currentYear - 1970 + 1 }, (_, i) => {
+          const value = String(currentYear - i);
+          return { id: value, label: value };
+        })
+      : getLocalizedCategories(),
+    activeId: rankings ? String(rankingYear) : mediaType === "movie" ? movieCategory : tvCategory,
+    tabularNums: rankings,
+    fitWholePills: rankings,
     pillWidth: gridState.isMobileView
       ? CATEGORY_PILL_WIDTH_MOBILE
       : CATEGORY_PILL_WIDTH_DESKTOP,
     trackClass: "pill-track--category",
-    leftAriaLabel: t("common.scrollCatsLeft"),
-    rightAriaLabel: t("common.scrollCatsRight"),
+    leftAriaLabel: t(rankings ? "common.scrollYearsNew" : "common.scrollCatsLeft"),
+    rightAriaLabel: t(rankings ? "common.scrollYearsOld" : "common.scrollCatsRight"),
     onSelect: (id) => {
+      if (rankings) {
+        if (rankingYear === Number(id) && !hasError) return;
+        rankingYear = Number(id);
+        remember("rankings_year", id);
+        filterTrack.setActive(id, true);
+        void loadPage(1);
+        return;
+      }
       const shortcut = id === "hk";
       if (shortcut) id = "all";
       if (mediaType === "movie") movieCategory = id;
@@ -128,16 +155,16 @@ export function mount(container: HTMLElement): ViewCleanup {
         regionSelect.value = region;
         remember("home_region", region);
       }
-      categoryTrack.setActive(id, true);
+      filterTrack.setActive(id, true);
       void loadPage(1);
     },
     signal,
   });
-  centerWrap.appendChild(categoryTrack.root);
+  centerWrap.appendChild(filterTrack.root);
 
   // Right: Pagination Arrows
   const rightWrap = document.createElement("div");
-  rightWrap.className = "top-bar-right";
+  rightWrap.className = "top-bar-right browse-pagination";
 
   const prevBtn = document.createElement("button");
   prevBtn.type = "button";
@@ -152,6 +179,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   nextBtn.innerHTML = icons.chevronRight("page-nav-icon");
 
   const pageLabel = document.createElement("span");
+  pageLabel.className = "browse-page-number tabular-nums";
   pageLabel.setAttribute("aria-live", "polite");
   rightWrap.append(prevBtn, pageLabel, nextBtn);
   topBar.append(mediaToggle, centerWrap, rightWrap);
@@ -163,46 +191,64 @@ export function mount(container: HTMLElement): ViewCleanup {
   const grid = document.createElement("div");
   stage.appendChild(grid);
 
-  const regionBar = document.createElement("label");
-  regionBar.textContent = getLang() === "zh" ? "国家/地区" : "Country / region";
-  const regionSelect = document.createElement("select");
-  const regions = [
-    ["", "全部", "All"], ["CN|HK|TW", "大陆及港台", "Mainland, HK & Taiwan"],
-    ["CN", "中国大陆", "Mainland China"], ["HK", "中国香港", "Hong Kong"],
-    ["TW", "中国台湾", "Taiwan"], ["US", "美国", "United States"], ["JP", "日本", "Japan"],
-    ["KR", "韩国", "South Korea"], ["GB", "英国", "United Kingdom"], ["FR", "法国", "France"],
-    ["DE", "德国", "Germany"], ["IN", "印度", "India"], ["TH", "泰国", "Thailand"],
-    ["CA", "加拿大", "Canada"], ["AU", "澳大利亚", "Australia"], ["IT", "意大利", "Italy"],
-    ["ES", "西班牙", "Spain"],
-  ];
-  for (const [code, zh, en] of regions) {
-    regionSelect.add(new Option(getLang() === "zh" ? zh : en, code));
-  }
-  regionSelect.value = region;
-  regionSelect.addEventListener("change", () => {
-    region = regionSelect.value;
-    remember("home_region", region);
-    void loadPage(1);
-  }, { signal });
-  regionBar.append(regionSelect);
-  const yearBar = document.createElement("label");
-  yearBar.textContent = getLang() === "zh" ? "年份" : "Year";
-  const yearSelect = document.createElement("select");
-  yearSelect.add(new Option(getLang() === "zh" ? "全部" : "All", ""));
-  for (let year = new Date().getFullYear(); year >= 1900; year--) {
-    yearSelect.add(new Option(String(year), String(year)));
-  }
-  yearSelect.value = safeSessionGet("home_year") || "";
-  yearSelect.addEventListener("change", () => {
-    remember("home_year", yearSelect.value);
-    void loadPage(1);
-  }, { signal });
-  yearBar.append(yearSelect);
-  const filters = document.createElement("div");
-  filters.className = "home-region";
-  filters.append(regionBar, yearBar);
   stage.classList.add("home-scroll");
-  root.append(topBar, filters, stage);
+  if (rankings) stage.classList.add("ranking-stage");
+  root.append(topBar);
+  let regionSelect: HTMLSelectElement;
+  let yearRange = safeSessionGet("home_year") || "";
+  if (!rankings) {
+    const regionBar = document.createElement("label");
+    regionBar.textContent = getLang() === "zh" ? "国家/地区" : "Country / region";
+    regionSelect = document.createElement("select");
+    const regions = [
+      ["", "全部", "All"], ["CN|HK|TW", "大陆及港台", "Mainland, HK & Taiwan"],
+      ["CN", "中国大陆", "Mainland China"], ["HK", "中国香港", "Hong Kong"],
+      ["TW", "中国台湾", "Taiwan"], ["US", "美国", "United States"], ["JP", "日本", "Japan"],
+      ["KR", "韩国", "South Korea"], ["GB", "英国", "United Kingdom"], ["FR", "法国", "France"],
+      ["DE", "德国", "Germany"], ["IN", "印度", "India"], ["TH", "泰国", "Thailand"],
+      ["CA", "加拿大", "Canada"], ["AU", "澳大利亚", "Australia"], ["IT", "意大利", "Italy"],
+      ["ES", "西班牙", "Spain"],
+    ];
+    for (const [code, zh, en] of regions) {
+      regionSelect.add(new Option(getLang() === "zh" ? zh : en, code));
+    }
+    regionSelect.value = region;
+    regionSelect.addEventListener("change", () => {
+      region = regionSelect.value;
+      remember("home_region", region);
+      void loadPage(1);
+    }, { signal });
+    regionBar.append(regionSelect);
+    const yearBar = document.createElement("label");
+    yearBar.textContent = getLang() === "zh" ? "年份" : "Year";
+    const yearSelect = document.createElement("select");
+    yearSelect.add(new Option(getLang() === "zh" ? "全部" : "All", ""));
+    for (let year = currentYear; year >= 2016; year--) {
+      yearSelect.add(new Option(String(year), String(year)));
+    }
+    for (let end = 2015; end >= 1900; end -= 5) {
+      const range = (end - 4) + "-" + end;
+      yearSelect.add(new Option(range, range));
+      if (Number(yearRange) >= end - 4 && Number(yearRange) <= end) {
+        yearRange = range;
+        page = 1;
+        remember("home_year", range);
+      }
+    }
+    yearSelect.value = yearRange;
+    if (yearSelect.selectedIndex === -1) yearSelect.value = yearRange = "";
+    yearSelect.addEventListener("change", () => {
+      yearRange = yearSelect.value;
+      remember("home_year", yearRange);
+      void loadPage(1);
+    }, { signal });
+    yearBar.append(yearSelect);
+    const filters = document.createElement("div");
+    filters.className = "home-region";
+    filters.append(regionBar, yearBar);
+    root.append(filters);
+  }
+  root.append(stage);
   container.replaceChildren(root);
 
   let gridRenderAbort: AbortController | null = null;
@@ -228,7 +274,7 @@ export function mount(container: HTMLElement): ViewCleanup {
 
   const updateControlWidths = () => {
     updateMediaToggle(false);
-    categoryTrack.setPillWidth(
+    filterTrack.setPillWidth(
       gridState.isMobileView
         ? CATEGORY_PILL_WIDTH_MOBILE
         : CATEGORY_PILL_WIDTH_DESKTOP,
@@ -261,8 +307,10 @@ export function mount(container: HTMLElement): ViewCleanup {
 
     prevBtn.disabled = loading || page <= 1;
     nextBtn.disabled = loading || page >= totalPages;
-    pageLabel.textContent = totalPages ? `${page} / ${totalPages}` : String(page);
-    grid.className = cn("media-grid", "home-grid", GRID_COLS_CLASS[gridState.colsPerRow]);
+    pageLabel.textContent = totalPages ? [page, totalPages].join(" / ") : String(page);
+    grid.className = rankings ? "media-grid ranking-list" : cn("media-grid", "home-grid", GRID_COLS_CLASS[gridState.colsPerRow]);
+    grid.dataset.columns = String(rankings ? 1 : gridState.colsPerRow);
+    grid.setAttribute("aria-busy", String(loading));
     if (loading) {
       renderSkeletonCards(grid, 20);
       return;
@@ -272,9 +320,13 @@ export function mount(container: HTMLElement): ViewCleanup {
       const emptyWrap = document.createElement("div");
       emptyWrap.className = "empty-state";
       emptyWrap.style.gridColumn = "1 / -1";
-      emptyWrap.innerHTML = hasError
-        ? `<p class="empty-state-title">${t("home.errorTitle")}</p><p class="empty-state-desc">${t("home.errorDesc")}</p>`
-        : `<p class="empty-state-title">${t("home.emptyTitle")}</p><p class="empty-state-desc">${t("home.emptyDesc")}</p>`;
+      const title = hasError
+        ? t(rankings ? "rankings.errorTitle" : "home.errorTitle", { year: rankingYear })
+        : t(rankings ? "rankings.emptyTitle" : "home.emptyTitle", { year: rankingYear });
+      const desc = hasError
+        ? t(rankings ? "rankings.errorDesc" : "home.errorDesc")
+        : t(rankings ? "rankings.emptyDesc" : "home.emptyDesc");
+      emptyWrap.innerHTML = '<p class="empty-state-title">' + title + '</p><p class="empty-state-desc">' + desc + '</p>';
       if (hasError) {
         const retry = document.createElement("button");
         retry.textContent = getLang() === "zh" ? "重试" : "Retry";
@@ -291,8 +343,10 @@ export function mount(container: HTMLElement): ViewCleanup {
       frag.appendChild(
         createMediaCard({
           item,
+          rank: (page - 1) * 20 + index + 1,
+          rankingRow: rankings,
           colsPerRow: gridState.colsPerRow,
-          isPriority: index < gridState.colsPerRow,
+          isPriority: index < (rankings ? 3 : gridState.colsPerRow),
           signal: gridRenderAbort!.signal,
         })
       );
@@ -305,20 +359,33 @@ export function mount(container: HTMLElement): ViewCleanup {
     const request = new AbortController();
     pending = request;
     page = next;
-    remember("home_browse_page", String(page));
+    if (next === 1) totalPages = 0;
+    remember(pageKey(), String(page));
     loading = true;
     hasError = false;
+    const moveFocus = grid.contains(document.activeElement) || rightWrap.contains(document.activeElement);
+    const { browseFocus, browseTop, ...state } = window.history.state || {};
+    if (browseFocus) window.history.replaceState(state, "");
     stage.scrollTop = 0;
     renderGrid();
-    const params = new URLSearchParams({ type: mediaType, region, lang: getLang(),
-      genre: mediaType === "movie" ? movieCategory : tvCategory, page: String(page) });
     try {
-      if (yearSelect.value) params.set("year", yearSelect.value);
-      const res = await fetch(`/api/tmdb/browse?${params}`, { signal: request.signal });
-      if (!res.ok) throw new Error("Browse request failed");
-      const data = await res.json();
+      let data: TmdbResponse<MediaItem>;
+      if (rankings) {
+        data = await api.getRankings(mediaType, rankingYear, next, request.signal);
+      } else {
+        const params = new URLSearchParams({ type: mediaType, region, lang: getLang(),
+          genre: mediaType === "movie" ? movieCategory : tvCategory, page: String(next) });
+        if (yearRange) params.set("year", yearRange);
+        const res = await fetch("/api/tmdb/browse?" + params, { signal: request.signal });
+        if (!res.ok) throw new Error("Browse request failed");
+        data = await res.json();
+      }
       if (request.signal.aborted) return;
-      if (!Array.isArray(data.results)) throw new Error("Invalid browse response");
+      if (!Array.isArray(data.results) || !Number.isInteger(data.total_pages)) throw new Error("Invalid browse response");
+      if (next > 1 && next > data.total_pages) {
+        void loadPage(Math.max(1, data.total_pages));
+        return;
+      }
       items = data.results;
       totalPages = data.total_pages;
     } catch {
@@ -330,6 +397,12 @@ export function mount(container: HTMLElement): ViewCleanup {
       if (!request.signal.aborted) {
         loading = false;
         renderGrid();
+        if ((moveFocus || browseFocus) && document.activeElement === document.body) {
+          const cards = Array.from(grid.querySelectorAll<HTMLElement>("a.media-card, .empty-state button"));
+          const previous = cards.find(el => el.getAttribute("href") === browseFocus);
+          if (previous) stage.scrollTop = browseTop || 0;
+          focusBrowse(previous || cards[0] || mediaBtns.get(mediaType));
+        }
       }
     }
   }

@@ -7,7 +7,13 @@ export async function browsePage(query: URLSearchParams, apiKey: string): Promis
   const genre = query.get("genre") || "all";
   const region = query.get("region") || "";
   const year = query.get("year") || "";
-  if (year && !/^(19|20)\d{2}$/.test(year)) return Response.json({ error: "Invalid year" }, { status: 400 });
+  if (year && !/^(19|20)\d{2}$/.test(year)) {
+    const range = /^(\d{4})-(\d{4})$/.exec(year);
+    if (!range || Number(range[1]) < 1896 || Number(range[2]) > 2015 ||
+        Number(range[2]) - Number(range[1]) !== 4 || Number(range[2]) % 5 !== 0) {
+      return Response.json({ error: "Invalid year range" }, { status: 400 });
+    }
+  }
   if ((type !== "movie" && type !== "tv") || !Number.isInteger(page) ||
       page < 1 || page > 500 || (region && region !== "CN|HK|TW" && !/^[A-Z]{2}$/.test(region)) ||
       !MEDIA_CATEGORIES.some(c => c.id === genre)) {
@@ -18,12 +24,14 @@ export async function browsePage(query: URLSearchParams, apiKey: string): Promis
 
 // 年度榜单与首页均展示 TMDB 片单，播放源在进入详情时匹配。
 export async function rankingsPage(type: string, query: URLSearchParams, apiKey: string): Promise<Response> {
+  const page = Number(query.get("page") || 1);
   const year = query.get("year")?.trim() || String(new Date().getUTCFullYear());
   const genre = query.get("genre")?.trim().toLowerCase() || "all";
-  if ((type !== "movie" && type !== "tv") || !/^(19|20)\d{2}$/.test(year) || !isValidGenreParam(genre)) {
+  if (!Number.isInteger(page) || page < 1 || page > 500 ||
+      (type !== "movie" && type !== "tv") || !/^(19|20)\d{2}$/.test(year) || !isValidGenreParam(genre)) {
     return Response.json({ error: "Invalid ranking filters" }, { status: 400 });
   }
-  return fetchPage(type, apiKey, query.get("lang"), 1, genre, "", year);
+  return fetchPage(type, apiKey, query.get("lang"), page, genre, "", year);
 }
 
 async function fetchPage(
@@ -45,10 +53,12 @@ async function fetchPage(
   });
   if (discover) {
     params.set("sort_by", "popularity.desc");
-    params.set(type === "movie" ? "primary_release_date.lte" : "first_air_date.lte",
-      new Date().toISOString().slice(0, 10));
+    const dateField = type === "movie" ? "primary_release_date" : "first_air_date";
+    const [start, end] = (year || "").split("-");
+    params.set(dateField + ".lte", end ? end + "-12-31" : new Date().toISOString().slice(0, 10));
+    if (end) params.set(dateField + ".gte", start + "-01-01");
+    else if (start) params.set(type === "movie" ? "primary_release_year" : "first_air_date_year", start);
     if (country) params.set("with_origin_country", country);
-    if (year) params.set(type === "movie" ? "primary_release_year" : "first_air_date_year", year);
     if (genre !== "all" && genre !== "hk" && genre !== "cn") {
       params.set("with_genres", resolveTmdbGenre(type, genre));
     }

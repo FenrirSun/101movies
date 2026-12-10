@@ -358,6 +358,7 @@ export function mountSavedCollection(
       frag.appendChild(
         createMediaCard({
           item,
+          rank: page * itemsPerPage + index + 1,
           colsPerRow: gridState.colsPerRow,
           isPriority: index < gridState.colsPerRow,
           showMediaType: true,

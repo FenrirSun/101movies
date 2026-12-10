@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { countryPage } from "./functions/_shared/countries";
 import { browsePage, rankingsPage } from "./functions/_shared/browse";
 import express from "express";
 import fs from "node:fs/promises";
@@ -59,11 +60,13 @@ async function startServer() {
 
   app.use(express.json());
 
-  app.get(["/api/tmdb/browse", "/api/tmdb/discover/:type"], async (req, res) => {
+  app.get(["/api/tmdb/browse", "/api/tmdb/discover/:type", "/api/tmdb/countries"], async (req, res) => {
     const query = new URL(req.originalUrl, "http://localhost").searchParams;
-    const response = req.params.type
-      ? await rankingsPage(req.params.type, query, TMDB_API_KEY)
-      : await browsePage(query, TMDB_API_KEY);
+    const response = req.path === "/api/tmdb/countries"
+      ? await countryPage(query, TMDB_API_KEY)
+      : req.params.type
+        ? await rankingsPage(req.params.type, query, TMDB_API_KEY)
+        : await browsePage(query, TMDB_API_KEY);
     response.headers.forEach((value, key) => res.setHeader(key, value));
     res.status(response.status).send(await response.text());
   });

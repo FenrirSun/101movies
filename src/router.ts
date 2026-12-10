@@ -159,6 +159,14 @@ export function initRouter(
       if (url.origin !== window.location.origin) return;
 
       e.preventDefault();
+      const stage = anchor.closest<HTMLElement>(".home-scroll");
+      if (stage && anchor.matches(".media-card")) {
+        window.history.replaceState({
+          ...window.history.state,
+          browseFocus: anchor.getAttribute("href"),
+          browseTop: stage.scrollTop,
+        }, "");
+      }
       navigate(`${url.pathname}${url.search}`);
     },
     { signal }

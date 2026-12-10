@@ -184,6 +184,10 @@ function sanitizeMediaItem(raw: unknown): MediaItem | null {
     media_type: mediaType,
   };
 
+  if (Array.isArray(r.origin_country)) {
+    const codes = r.origin_country.filter(c => typeof c === "string" && /^[A-Z]{2}$/.test(c));
+    if (codes.length) clean.origin_country = codes.slice(0, 8);
+  }
   if (typeof r.title === "string") clean.title = r.title;
   if (typeof r.name === "string") clean.name = r.name;
   if (typeof r.en_title === "string") clean.en_title = r.en_title;
@@ -226,6 +230,7 @@ function mergeItemMetadata(primary: MediaItem, secondary: MediaItem): MediaItem 
     zh_title: primary.zh_title || secondary.zh_title,
     title: primary.title || secondary.title,
     name: primary.name || secondary.name,
+    origin_country: primary.origin_country || secondary.origin_country,
     vote_average: primary.vote_average || secondary.vote_average || 0,
     watchProgress: primary.watchProgress || secondary.watchProgress,
   };

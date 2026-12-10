@@ -130,6 +130,7 @@ export function toggleWatchLater(item: MediaItem): boolean {
       en_title: item.en_title,
       zh_title: item.zh_title,
       is_chinese_origin: item.is_chinese_origin,
+      origin_country: item.origin_country?.length ? item.origin_country : item.production_countries?.map(c => c.iso_3166_1),
       poster_path: item.poster_path,
       backdrop_path: item.backdrop_path,
       overview: item.overview || "",
@@ -196,10 +197,10 @@ export function getGridLayout(
   const rowGap = width >= 768 ? 20 : width >= 640 ? 16 : 10;
   const textH = width >= 640 ? 48 : 38;
   const topBarH = width >= 640 ? 66 : twoRowMobileHeader ? 96 : 50;
-  const botClear = width >= 768 ? 78 : width >= 640 ? 74 : 54;
+  const navHeight = width >= 768 ? 68 : width >= 640 ? 64 : 52;
   const py = width >= 768 ? 20 : width >= 640 ? 16 : 12;
 
-  const availH = Math.max(160, height - topBarH - botClear - py * 2);
+  const availH = Math.max(160, height - topBarH - navHeight - py * 2);
   const availW = Math.max(240, width - px);
 
   if (height < 500) {
@@ -409,7 +410,7 @@ function getSafeAreaVerticalInset(viewportWidth: number): number {
     const bottom = parseFloat(cs.paddingBottom) || 0;
     const extraTop = top;
     const bottomThreshold =
-      viewportWidth >= 768 ? 30 : viewportWidth >= 640 ? 26 : 22;
+      viewportWidth >= 768 ? 20 : viewportWidth >= 640 ? 16 : 12;
     const extraBottom = Math.max(0, bottom - bottomThreshold);
     const total = extraTop + extraBottom;
     return Number.isFinite(total) && total > 0 ? total : 0;
@@ -726,7 +727,7 @@ export function createPillTrack(opts: {
   leftAriaLabel: string;
   rightAriaLabel: string;
   tabularNums?: boolean;
-  fixedVisibleCount?: number;
+  fitWholePills?: boolean;
   onSelect: (id: string) => void;
   signal: AbortSignal;
 }): PillTrackController {
@@ -820,34 +821,26 @@ export function createPillTrack(opts: {
 
   const centerTrack = (smooth: boolean) => {
     if (opts.items.length === 0) return;
-    const stride = pillWidth + pillGap;
-    const activeIdx = getActiveIndex();
-    let startIdx: number;
-    if (opts.fixedVisibleCount) {
-      const visiblePills = track.clientWidth >= 180 ? opts.fixedVisibleCount : 1;
-      startIdx =
-        visiblePills === 3
-          ? Math.max(0, Math.min(opts.items.length - 3, activeIdx - 1))
-          : activeIdx;
-    } else {
-      const visiblePills = Math.max(1, Math.round(track.clientWidth / stride));
-      const half = Math.floor(visiblePills / 2);
-      startIdx = Math.max(
-        0,
-        Math.min(opts.items.length - visiblePills, activeIdx - half)
-      );
+    if (opts.fitWholePills && track.clientWidth > 0) {
+      const count = Math.max(1, Math.round((track.clientWidth + pillGap) / (opts.pillWidth + pillGap)));
+      const fitted = Math.floor((track.clientWidth + pillGap) / count) - pillGap;
+      if (fitted !== pillWidth) {
+        pillWidth = fitted;
+        updateVisualState();
+      }
     }
+    const stride = pillWidth + pillGap;
+    const visiblePills = Math.max(1, Math.round(track.clientWidth / stride));
+    const startIdx = Math.max(0, Math.min(
+      opts.items.length - visiblePills, getActiveIndex() - Math.floor(visiblePills / 2)
+    ));
     safeScrollTo(track, startIdx * stride, smooth);
     updateScrollButtons();
   };
 
   const scrollByDirection = (direction: -1 | 1) => {
     const stride = pillWidth + pillGap;
-    const visiblePills = opts.fixedVisibleCount
-      ? track.clientWidth >= 180
-        ? opts.fixedVisibleCount
-        : 1
-      : Math.max(1, Math.round(track.clientWidth / stride));
+    const visiblePills = Math.max(1, Math.round(track.clientWidth / stride));
 
     if (visiblePills <= 1) {
       const nextIndex = Math.max(
@@ -957,7 +950,8 @@ export function createPillTrack(opts: {
       centerTrack(smooth);
     },
     setPillWidth(width: number, smooth = false) {
-      if (pillWidth === width) return;
+      if (opts.pillWidth === width) return;
+      opts.pillWidth = width;
       pillWidth = width;
       updateVisualState();
       centerTrack(smooth);

@@ -1,3 +1,4 @@
+import { isBackKey } from "../browseRemote";
 import {
   api,
   prewarmStreamManifests,
@@ -1061,6 +1062,7 @@ export function mount(
       en_title: item.en_title,
       zh_title: item.zh_title,
       is_chinese_origin: item.is_chinese_origin,
+      origin_country: item.origin_country?.length ? item.origin_country : item.production_countries?.map(c => c.iso_3166_1),
       poster_path: item.poster_path ?? null,
       backdrop_path: item.backdrop_path ?? null,
       overview: item.overview || "",
@@ -2880,13 +2882,7 @@ export function mount(
   window.addEventListener(
     "keydown",
     (e) => {
-      if (
-        e.key === "Escape" ||
-        e.key === "BrowserBack" ||
-        e.key === "GoBack" ||
-        e.keyCode === 10009 ||
-        e.key === "XF86Back"
-      ) {
+      if (!e.defaultPrevented && isBackKey(e)) {
         if (
           document.fullscreenElement ||
           (document as any).webkitFullscreenElement

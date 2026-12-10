@@ -1,5 +1,6 @@
 import "./polyfills";
 import "./index.css";
+import { handleBrowseKey, isRemoteSelect, remoteDirection } from "./browseRemote";
 import { getLang, setLang, t, type I18nKey, type UiLang } from "./i18n";
 import { icons } from "./icons";
 import { initRouter, remountCurrentRoute } from "./router";
@@ -60,23 +61,23 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { labelKey: "nav.trending", path: "/", icon: icons.flame("bottom-nav-icon") },
+  { labelKey: "nav.trending", path: "/", icon: icons.flame("site-nav-icon") },
   {
     labelKey: "nav.rankings",
     path: "/rankings",
-    icon: icons.trophy("bottom-nav-icon"),
+    icon: icons.trophy("site-nav-icon"),
   },
   {
     labelKey: "nav.history",
     path: "/history",
-    icon: icons.history("bottom-nav-icon"),
+    icon: icons.history("site-nav-icon"),
   },
   {
     labelKey: "nav.saved",
     path: "/saved",
-    icon: icons.bookmark("bottom-nav-icon"),
+    icon: icons.bookmark("site-nav-icon"),
   },
-  { labelKey: "nav.search", path: "/search", icon: icons.search("bottom-nav-icon") },
+  { labelKey: "nav.search", path: "/search", icon: icons.search("site-nav-icon") },
 ];
 
 type Direction = "up" | "down" | "left" | "right";
@@ -106,7 +107,7 @@ function getSpatialCandidates(): HTMLElement[] {
     document;
 
   const nodes = scope.querySelectorAll<HTMLElement>(
-    'a[href], button:not(:disabled):not(.media-card-remove), input:not(:disabled), [tabindex="0"]'
+    'a[href], button:not(:disabled):not(.media-card-remove), input:not(:disabled), select:not(:disabled), [tabindex="0"]'
   );
   const result: HTMLElement[] = [];
   nodes.forEach((el) => {
@@ -215,26 +216,13 @@ function scrollFocusTargetWithinTrack(el: HTMLElement) {
 }
 
 function attachSpatialNavigation() {
+  const clearRemote = () => document.documentElement.classList.remove("remote-nav");
+  window.addEventListener("mousedown", clearRemote);
+  window.addEventListener("touchstart", clearRemote, { passive: true });
   window.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
 
     const active = document.activeElement as HTMLElement | null;
-
-    // Handle Tizen TV Remote Return / Back button on player page when overlays are closed
-    if (e.keyCode === 10009 || e.key === "XF86Back") {
-      if (
-        !document.querySelector(".modal-backdrop") &&
-        !document.querySelector(".episodes-popover") &&
-        window.location.pathname.startsWith("/player/")
-      ) {
-        const backBtn = document.querySelector<HTMLElement>(".back-btn");
-        if (backBtn) {
-          e.preventDefault();
-          backBtn.click();
-          return;
-        }
-      }
-    }
 
     // Do not hijack video shortcuts when focused inside active player or fullscreen
     if (
@@ -245,22 +233,22 @@ function attachSpatialNavigation() {
       return;
     }
 
+    const dir = remoteDirection(e);
+    if (dir || e.key === "Tab") document.documentElement.classList.add("remote-nav");
+    if (handleBrowseKey(e, active)) {
+      e.preventDefault();
+      return;
+    }
+
     // Handle Smart TV remote Select / OK keys cleanly
-    if (e.key === "Select" || e.key === "OK") {
+    if (isRemoteSelect(e)) {
       if (active && active !== document.body && !(active instanceof HTMLInputElement)) {
         e.preventDefault();
-        active.click();
+        if (!e.repeat) active.click();
       }
       return;
     }
 
-    const dirMap: Record<string, Direction | undefined> = {
-      ArrowUp: "up",
-      ArrowDown: "down",
-      ArrowLeft: "left",
-      ArrowRight: "right",
-    };
-    const dir = dirMap[e.key];
     if (!dir) return;
 
     // Outside fullscreen, when nothing specific is focused, let Left/Right seek the active player
@@ -291,8 +279,8 @@ function attachSpatialNavigation() {
     if (!active || active === document.body || !candidates.includes(active)) {
       e.preventDefault();
       const initial =
-        document.querySelector<HTMLElement>(".bottom-nav-link.is-active") ||
-        document.querySelector<HTMLElement>(".media-card") ||
+        candidates.find(el => el.matches(".site-nav-link.is-active")) ||
+        candidates.find(el => el.matches(".media-card")) ||
         candidates[0];
       initial?.focus({ preventScroll: true });
       return;
@@ -358,32 +346,32 @@ function bootstrap() {
   const mainStage = document.createElement("main");
   mainStage.className = "main-stage";
 
-  const bottomNavWrap = document.createElement("div");
-  bottomNavWrap.className = "bottom-nav-wrap";
+  const siteNavWrap = document.createElement("header");
+  siteNavWrap.className = "site-nav-wrap";
 
-  const bottomNav = document.createElement("nav");
-  bottomNav.className = "bottom-nav";
-  bottomNav.setAttribute("aria-label", t("nav.aria"));
+  const siteNav = document.createElement("nav");
+  siteNav.className = "site-nav";
+  siteNav.setAttribute("aria-label", t("nav.aria"));
 
   const indicator = document.createElement("div");
-  indicator.className = "bottom-nav-indicator";
+  indicator.className = "site-nav-indicator";
   indicator.setAttribute("aria-hidden", "true");
-  bottomNav.appendChild(indicator);
+  siteNav.appendChild(indicator);
 
   const linkEntries = NAV_ITEMS.map((item) => {
     const a = document.createElement("a");
     a.href = item.path;
     a.tabIndex = 0;
-    a.className = "bottom-nav-link";
+    a.className = "site-nav-link";
     const label = t(item.labelKey);
     a.setAttribute("aria-label", label);
-    a.innerHTML = `<span class="bottom-nav-link-inner">${item.icon}<span class="bottom-nav-label">${label}</span></span>`;
-    bottomNav.appendChild(a);
-    const labelEl = a.querySelector<HTMLSpanElement>(".bottom-nav-label")!;
+    a.innerHTML = `<span class="site-nav-link-inner">${item.icon}<span class="site-nav-label">${label}</span></span>`;
+    siteNav.appendChild(a);
+    const labelEl = a.querySelector<HTMLSpanElement>(".site-nav-label")!;
     return { a, labelEl, item };
   });
 
-  // Desktop/TV sliding EN | 中 language pill (hidden on mobile < 640px via CSS)
+  // Phones show the alternate language in a single compact button.
   const LANG_OPTIONS: { id: UiLang; label: string; ariaKey: I18nKey }[] = [
     { id: "en", label: "EN", ariaKey: "lang.switchToEn" },
     { id: "zh", label: "中", ariaKey: "lang.switchToZh" },
@@ -409,12 +397,13 @@ function bootstrap() {
       document.activeElement && langToggle.contains(document.activeElement)
     );
     if (!setLang(nextLang)) return;
-    updateBottomNav();
+    updateSiteNav();
     if (!currentPath.startsWith("/player/")) {
       remountCurrentRoute();
     }
     if (hadFocusInLangToggle) {
-      langBtns.get(nextLang)?.focus({ preventScroll: true });
+      const focusLang = window.innerWidth < 640 ? (nextLang === "zh" ? "en" : "zh") : nextLang;
+      langBtns.get(focusLang)?.focus({ preventScroll: true });
     }
   };
 
@@ -475,13 +464,13 @@ function bootstrap() {
     { passive: true }
   );
 
-  bottomNavWrap.append(bottomNav, langToggle);
-  shell.append(bottomNavWrap, mainStage);
+  siteNavWrap.append(siteNav, langToggle);
+  shell.append(siteNavWrap, mainStage);
   rootEl.replaceChildren(shell);
 
-  function updateBottomNav(animate = true) {
+  function updateSiteNav(animate = true) {
     const isPlayerPage = currentPath.startsWith("/player/");
-    bottomNavWrap.style.display = isPlayerPage ? "none" : "";
+    siteNavWrap.style.display = isPlayerPage ? "none" : "";
     if (isPlayerPage) return;
 
     const normalizedPath = currentPath === "/watch-later" ? "/saved" : currentPath;
@@ -493,10 +482,10 @@ function bootstrap() {
     const navTabCount = NAV_ITEMS.length;
     const navTabGap = isMobileNav ? 4 : 8;
     const navTabWidth = isMobileNav
-      ? Math.max(54, Math.min(72, Math.floor((window.innerWidth - 42) / navTabCount)))
+      ? Math.max(36, Math.min(84, Math.floor((window.innerWidth - 94) / navTabCount)))
       : Math.max(76, Math.min(132, Math.floor((window.innerWidth - 190) / navTabCount)));
 
-    bottomNav.setAttribute("aria-label", t("nav.aria"));
+    siteNav.setAttribute("aria-label", t("nav.aria"));
     indicator.classList.toggle("is-hidden", !hasActiveTab);
     applyIndicatorPosition(
       indicator,
@@ -512,6 +501,8 @@ function bootstrap() {
       a.setAttribute("aria-label", label);
       a.style.width = `${navTabWidth}px`;
       a.classList.toggle("is-active", isActive);
+      if (isActive) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
     });
 
     const activeLang = getLang();
@@ -534,7 +525,7 @@ function bootstrap() {
 
   const handleViewportSync = () => {
     syncIosStandaloneViewport();
-    updateBottomNav(false);
+    updateSiteNav(false);
   };
   window.addEventListener("resize", handleViewportSync);
   window.visualViewport?.addEventListener("resize", handleViewportSync);
@@ -566,7 +557,7 @@ function bootstrap() {
       window.scrollTo(0, 0);
       setTimeout(handleViewportSync, 300);
     }
-    updateBottomNav(navInitialized);
+    updateSiteNav(navInitialized);
     navInitialized = true;
     syncIosStandaloneViewport();
     void checkForNewBundle(currentPath);

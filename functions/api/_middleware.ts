@@ -16,7 +16,7 @@ function exceedsBurst(request: Request, path: string): boolean {
   const ip = request.headers.get("CF-Connecting-IP");
   if (!ip) return false;
   const limit = path === "/api/vod/proxy" ? 180 : path === "/api/vod/resolve" ? 40
-    : path === "/api/tmdb/search" ? 90 : path === "/api/sync/state" ? 120 : 0;
+    : path === "/api/tmdb/countries" ? 30 : path === "/api/tmdb/search" ? 90 : path === "/api/sync/state" ? 120 : 0;
   if (!limit) return false;
   const key = path + ":" + ip;
   const now = Date.now();

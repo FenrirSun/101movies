@@ -108,9 +108,15 @@ export interface MediaItem {
   backdrop_path: string | null;
   overview: string;
   vote_average: number;
+  vote_count?: number;
+  genre_ids?: number[];
+  original_title?: string;
+  original_name?: string;
   media_type?: 'movie' | 'tv';
   release_date?: string;
   first_air_date?: string;
+  origin_country?: string[];
+  production_countries?: { iso_3166_1: string; name: string }[];
   watchProgress?: WatchProgress;
 }
 
@@ -122,8 +128,6 @@ export interface MediaDetails extends MediaItem {
   number_of_seasons?: number;
   number_of_episodes?: number;
   cast?: string[];
-  origin_country?: string[];
-  production_countries?: { iso_3166_1: string; name: string }[];
   original_language?: string;
   imdb_id?: string;
   external_ids?: { imdb_id?: string };

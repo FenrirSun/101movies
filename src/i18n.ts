@@ -142,6 +142,20 @@ export const TMDB_GENRE_ZH_MAP: Record<number, string> = {
   10768: "战争政治",
 };
 
+const TMDB_GENRE_EN_MAP: Record<number, string> = {
+  28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
+  99: "Documentary", 18: "Drama", 10751: "Family", 14: "Fantasy", 36: "History",
+  27: "Horror", 10402: "Music", 9648: "Mystery", 10749: "Romance", 878: "Sci-Fi",
+  10770: "TV Movie", 53: "Thriller", 10752: "War", 37: "Western",
+  10759: "Action & Adventure", 10762: "Kids", 10763: "News", 10764: "Reality",
+  10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics",
+};
+
+export function listGenreNames(ids?: number[]): string[] {
+  const labels = isZh() ? TMDB_GENRE_ZH_MAP : TMDB_GENRE_EN_MAP;
+  return Array.isArray(ids) ? ids.map(id => labels[id]).filter(Boolean) : [];
+}
+
 export function getLocalizedGenreName(
   genre: { id: number; name: string },
   lang: UiLang = currentLang
@@ -237,9 +251,9 @@ const MESSAGES = {
     "home.emptyTitle": "No titles found",
     "home.emptyDesc": "Try switching categories or media type.",
     "rankings.errorTitle": "Unable to load rankings for {year}",
-    "rankings.errorDesc": "Tap the active year or category again to retry.",
+    "rankings.errorDesc": "Tap the selected year to retry.",
     "rankings.emptyTitle": "No rankings found for {year}",
-    "rankings.emptyDesc": "Try selecting a different year or switching categories.",
+    "rankings.emptyDesc": "Try a different year.",
     "search.placeholder": "Search movies, shows...",
     "search.aria": "Search movies and shows",
     "search.clearAria": "Clear search",
@@ -395,9 +409,9 @@ const MESSAGES = {
     "home.emptyTitle": "暂无相关影视",
     "home.emptyDesc": "请尝试切换其他分类或类型。",
     "rankings.errorTitle": "{year} 年榜单加载失败",
-    "rankings.errorDesc": "点击当前年份或分类可重试。",
+    "rankings.errorDesc": "点击当前年份可重试。",
     "rankings.emptyTitle": "暂无 {year} 年榜单内容",
-    "rankings.emptyDesc": "请尝试选择其他年份或切换分类。",
+    "rankings.emptyDesc": "请尝试选择其他年份。",
     "search.placeholder": "搜索电影、剧集...",
     "search.aria": "搜索电影与剧集",
     "search.clearAria": "清空搜索",

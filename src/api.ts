@@ -3,6 +3,7 @@ import {
   DanmakuResponse,
   MediaItem,
   MediaDetails,
+  TmdbResponse,
   VodResolveResponse,
   ResolvedStreamSource,
   resolveGenreId,
@@ -662,7 +663,7 @@ function addBoundedSet<T>(set: Set<T>, value: T, maxSize = 150): void {
 // In-memory caches
 export const trendingMoviesCache = new Map<string, MediaItem[]>();
 export const trendingTVCache = new Map<string, MediaItem[]>();
-export const rankingsCache = new Map<string, MediaItem[]>();
+const rankingsCache = new Map<string, TmdbResponse<MediaItem>>();
 export const searchCache = new Map<string, MediaItem[]>();
 const searchExpiry = new WeakMap<MediaItem[], number>();
 function rememberSearch(key: string, items: MediaItem[]) {
@@ -875,17 +876,8 @@ function buildTrendingPath(type: "movie" | "tv", genre?: string): string {
   return `/api/tmdb/trending/${type}${query}`;
 }
 
-function buildRankingsPath(
-  type: "movie" | "tv",
-  year: number,
-  genre?: string
-): string {
-  const resolved = resolveEffectiveGenre(type, genre);
-  const genreQuery =
-    resolved && resolved !== "all"
-      ? `&genre=${encodeURIComponent(resolved)}`
-      : "";
-  return `/api/tmdb/discover/${type}?year=${year}${genreQuery}&lang=${isZh() ? "zh" : "en"}&v=8`;
+function buildRankingsPath(type: "movie" | "tv", year: number, page: number): string {
+  return `/api/tmdb/discover/${type}?year=${year}&page=${page}&lang=${isZh() ? "zh" : "en"}&v=9`;
 }
 
 function normalizeSearchQuery(query: string): {
@@ -934,24 +926,6 @@ export const api = {
     }
     return undefined;
   },
-  getCachedRankings(
-    type: "movie" | "tv",
-    year: number,
-    genre?: string
-  ): MediaItem[] | undefined {
-    const cacheKey = buildRankingsPath(type, year, genre);
-    const ram = rankingsCache.get(cacheKey);
-    if (ram) return ram;
-    const disk = readPersistentCache<MediaItem[]>(
-      "local",
-      cacheKey
-    );
-    if (disk && disk.length > 0) {
-      setBoundedCache(rankingsCache, cacheKey, disk, 80);
-      return disk;
-    }
-    return undefined;
-  },
   getCachedSearch(query: string): MediaItem[] | undefined {
     const { cacheKey } = normalizeSearchQuery(query);
     if (!cacheKey) return undefined;
@@ -983,14 +957,15 @@ export const api = {
     return undefined;
   },
   getPreviewItem(type: "movie" | "tv", id: string): MediaItem | undefined {
-    const pools: [Map<string, MediaItem[]>, "movie" | "tv" | null][] = [
+    const pools: [ReadonlyMap<string, MediaItem[] | TmdbResponse<MediaItem>>, "movie" | "tv" | null][] = [
       [trendingMoviesCache, "movie"],
       [trendingTVCache, "tv"],
       [rankingsCache, null],
       [searchCache, null],
     ];
     for (const [pool, fixedType] of pools) {
-      for (const [poolKey, list] of pool.entries()) {
+      for (const [poolKey, entry] of pool.entries()) {
+        const list = Array.isArray(entry) ? entry : entry.results;
         for (const item of list) {
           if (String(item.id) !== id) continue;
           const inferredType =
@@ -1127,25 +1102,25 @@ export const api = {
   async getRankings(
     type: "movie" | "tv",
     year: number,
-    genre?: string,
+    page: number,
     signal?: AbortSignal
-  ): Promise<MediaItem[]> {
-    const apiPath = buildRankingsPath(type, year, genre);
-    const cached = this.getCachedRankings(type, year, genre);
-    if (cached) return cached;
-
-    const data = await fetchApiJson<any>(
-      apiPath,
-      signal
-    );
-    const items: MediaItem[] = data.results || [];
-    if (items.length > 0) {
-      setBoundedCache(rankingsCache, apiPath, items, 80);
-      const rankingsTtl =
-        year < new Date().getFullYear() ? PAST_RANKINGS_TTL_MS : RANKINGS_TTL_MS;
-      writePersistentCache("local", apiPath, items, rankingsTtl);
+  ): Promise<TmdbResponse<MediaItem>> {
+    const path = buildRankingsPath(type, year, page);
+    const cached = rankingsCache.get(path) || readPersistentCache<TmdbResponse<MediaItem>>("local", path);
+    if (cached) {
+      setBoundedCache(rankingsCache, path, cached, 40);
+      return cached;
     }
-    return items;
+    const data = await fetchApiJson<TmdbResponse<MediaItem>>(path, signal);
+    if (!Array.isArray(data.results) || !Number.isInteger(data.total_pages) || data.page !== page) {
+      throw new Error("Invalid rankings page");
+    }
+    if (data.results.length) {
+      setBoundedCache(rankingsCache, path, data, 40);
+      const ttl = year < new Date().getFullYear() ? PAST_RANKINGS_TTL_MS : RANKINGS_TTL_MS;
+      writePersistentCache("local", path, data, ttl);
+    }
+    return data;
   },
 
   async resolveVodStreams(
