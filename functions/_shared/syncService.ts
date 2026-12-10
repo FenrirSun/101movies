@@ -393,29 +393,37 @@ async function dbDeleteExpiredCodes(env: SyncEnv, now: number): Promise<void> {
   await db.prepare("DELETE FROM sync_codes WHERE expires_at <= ?").bind(now).run();
 }
 
-async function dbDeleteStaleUnpairedGroups(env: SyncEnv, cutoff: number): Promise<void> {
+async function dbDeleteStaleUnpairedGroups(env: SyncEnv, now: number): Promise<void> {
+  const cutoff = now - UNPAIRED_GROUP_TTL_MS;
   const db = resolveSyncDb(env);
   if (!db) {
     const store = getMemoryStore();
     for (const [k, v] of store.groups.entries()) {
-      if (v.paired === 0 && v.updated_at <= cutoff) store.groups.delete(k);
+      if (v.paired === 0 && v.updated_at <= cutoff && !await dbGetActiveCodeForGroup(env, k, now)) {
+        store.groups.delete(k);
+      }
     }
     return;
   }
   await db
-    .prepare("DELETE FROM sync_groups WHERE paired = 0 AND updated_at <= ?")
-    .bind(cutoff)
+    .prepare(`DELETE FROM sync_groups WHERE paired = 0 AND updated_at <= ?
+      AND NOT EXISTS (SELECT 1 FROM sync_codes WHERE group_id = sync_groups.group_id AND expires_at > ?)`)
+    .bind(cutoff, now)
     .run();
 }
 
-async function dbGetCode(env: SyncEnv, code: string): Promise<SyncCodeRow | null> {
+async function consumeCode(env: SyncEnv, code: string, now: number): Promise<SyncCodeRow | null> {
   const db = resolveSyncDb(env);
   if (!db) {
-    return getMemoryStore().codes.get(code) || null;
+    const codes = getMemoryStore().codes;
+    const row = codes.get(code);
+    if (!row || row.expires_at <= now) return null;
+    codes.delete(code);
+    return row;
   }
   return db
-    .prepare("SELECT code, group_id, expires_at FROM sync_codes WHERE code = ?")
-    .bind(code)
+    .prepare("DELETE FROM sync_codes WHERE code = ? AND expires_at > ? RETURNING code, group_id, expires_at")
+    .bind(code, now)
     .first<SyncCodeRow>();
 }
 
@@ -444,13 +452,25 @@ async function dbGetActiveCodeForGroup(
     .first<SyncCodeRow>();
 }
 
-async function dbDeleteCode(env: SyncEnv, code: string): Promise<void> {
+// Only extend a live code belonging to this group. Never recreate a consumed code.
+async function renewCode(env: SyncEnv, groupId: string, code: string, now: number): Promise<SyncHandlerResult> {
+  const expiresAt = now + PAIRING_CODE_TTL_MS;
   const db = resolveSyncDb(env);
-  if (!db) {
-    getMemoryStore().codes.delete(code);
-    return;
+  let renewed = false;
+  if (db) {
+    renewed = Boolean(await db.prepare(`UPDATE sync_codes SET expires_at = ?
+      WHERE code = ? AND group_id = ? AND expires_at > ? RETURNING code`)
+      .bind(expiresAt, code, groupId, now).first());
+  } else {
+    const row = getMemoryStore().codes.get(code);
+    if (row && row.group_id === groupId && row.expires_at > now) {
+      row.expires_at = expiresAt;
+      renewed = true;
+    }
   }
-  await db.prepare("DELETE FROM sync_codes WHERE code = ?").bind(code).run();
+  return renewed
+    ? { status: 200, body: { ok: true, expiresAt } }
+    : { status: 410, body: { ok: false, error: "Code is invalid or has expired." } };
 }
 
 async function dbInsertUniqueCode(
@@ -538,11 +558,19 @@ export async function handleCreateSyncCode(
 ): Promise<SyncHandlerResult> {
   const body = (rawBody && typeof rawBody === "object" ? rawBody : {}) as {
     groupId?: unknown;
+    renewCode?: unknown;
     history?: unknown;
     saved?: unknown;
   };
 
   const now = Date.now();
+  if (body.renewCode !== undefined) {
+    if (typeof body.groupId !== "string" || !GROUP_ID_RE.test(body.groupId) ||
+        typeof body.renewCode !== "string" || !/^\d{4}$/.test(body.renewCode)) {
+      return { status: 400, body: { ok: false, error: "Invalid renewal" } };
+    }
+    return renewCode(env, body.groupId, body.renewCode, now);
+  }
   let expiresAt = now + PAIRING_CODE_TTL_MS;
   const incomingHistory = sanitizeMediaList(body.history, MAX_HISTORY_ITEMS);
   const incomingSaved = sanitizeMediaList(body.saved, MAX_SAVED_ITEMS);
@@ -557,7 +585,7 @@ export async function handleCreateSyncCode(
     lastSyncCleanupAt = now;
     const cleanupPromise = Promise.allSettled([
       dbDeleteExpiredCodes(env, now),
-      dbDeleteStaleUnpairedGroups(env, now - UNPAIRED_GROUP_TTL_MS),
+      dbDeleteStaleUnpairedGroups(env, now),
     ]);
     if (waitUntil) {
       try {
@@ -656,11 +684,8 @@ export async function handlePairSyncCode(
   }
 
   const now = Date.now();
-  const codeRow = await dbGetCode(env, code);
-  if (!codeRow || codeRow.expires_at <= now) {
-    if (codeRow) {
-      await dbDeleteCode(env, code);
-    }
+  const codeRow = await consumeCode(env, code, now);
+  if (!codeRow) {
     return {
       status: 400,
       body: { ok: false, error: "Code is invalid or has expired." },
@@ -669,7 +694,6 @@ export async function handlePairSyncCode(
 
   const targetRow = await dbGetGroup(env, codeRow.group_id);
   if (!targetRow) {
-    await dbDeleteCode(env, code);
     return {
       status: 404,
       body: { ok: false, error: "Sync session not found." },
@@ -693,7 +717,6 @@ export async function handlePairSyncCode(
   };
 
   await dbUpsertGroup(env, updatedRow);
-  await dbDeleteCode(env, code);
 
   return {
     status: 200,

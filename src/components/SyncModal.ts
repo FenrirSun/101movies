@@ -11,6 +11,7 @@ import {
   isDeviceSynced,
   isSyncPaused,
   pairWithSyncCode,
+  renewSyncCode,
   requestSyncCode,
 } from "../sync";
 
@@ -18,12 +19,7 @@ export interface SyncModalController {
   destroy: () => void;
 }
 
-function formatCountdown(expiresAt: number): string {
-  const remainingSec = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
-  const mins = Math.floor(remainingSec / 60);
-  const secs = remainingSec % 60;
-  return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
-}
+const RENEW_BEFORE_MS = 2 * 60 * 1000;
 
 export function openSyncModal(onClose: () => void): SyncModalController {
   const ac = new AbortController();
@@ -38,9 +34,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
   let pairing = false;
   let pairError = "";
   let confirmingStop = false;
-  let codeExpired = false;
-  let autoRenewCount = 0;
-  const MAX_AUTO_RENEWALS = 2;
+  let renewing = false;
   let codeFetchAc: AbortController | null = null;
 
   const backdrop = document.createElement("div");
@@ -100,9 +94,9 @@ export function openSyncModal(onClose: () => void): SyncModalController {
   codeTopRow.className = "sync-section-row";
   const codeLabel = document.createElement("span");
   codeLabel.className = "sync-section-label";
-  const countdownEl = document.createElement("span");
-  countdownEl.className = "sync-expiry tabular-nums";
-  codeTopRow.append(codeLabel, countdownEl);
+  const codeStatus = document.createElement("span");
+  codeStatus.className = "sync-code-status";
+  codeTopRow.append(codeLabel, codeStatus);
 
   const codeBox = document.createElement("div");
   codeBox.className = "sync-code-display tabular-nums";
@@ -187,7 +181,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     ac.abort();
     codeFetchAc?.abort();
     codeFetchAc = null;
-    window.clearInterval(countdownTimer);
+    window.clearInterval(renewTimer);
     window.clearInterval(pollTimer);
     backdrop.remove();
   };
@@ -212,10 +206,10 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     { signal }
   );
 
-  function updateCountdownAndCode() {
+  function updateCode() {
     if (signal.aborted) return;
     if (loadingCode) {
-      countdownEl.textContent = t("sync.generating");
+      codeStatus.textContent = t("sync.generating");
       codeBox.textContent = "----";
       codeBox.classList.add("is-loading");
       codeRefreshBtn.hidden = true;
@@ -225,8 +219,8 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     }
 
     codeBox.classList.remove("is-loading");
+    codeStatus.textContent = "";
     if (codeError) {
-      countdownEl.textContent = "";
       codeBox.textContent = "----";
       codeRefreshBtn.hidden = false;
       codeHint.textContent = codeError;
@@ -234,20 +228,8 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       return;
     }
 
-    if (codeExpired) {
-      countdownEl.textContent = t("sync.codeExpired");
-      codeBox.textContent = "----";
-      codeRefreshBtn.hidden = false;
-      codeHint.textContent = synced ? t("sync.hintSynced") : t("sync.hintUnpaired");
-      codeHint.classList.remove("is-error");
-      return;
-    }
-
     codeRefreshBtn.hidden = true;
     codeBox.textContent = code;
-    countdownEl.textContent = t("sync.expiresIn", {
-      time: formatCountdown(expiresAt),
-    });
     codeHint.classList.remove("is-error");
     codeHint.textContent = synced ? t("sync.hintSynced") : t("sync.hintUnpaired");
   }
@@ -295,7 +277,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       pairFeedback.className = "sync-feedback";
     }
 
-    updateCountdownAndCode();
+    updateCode();
   }
 
   async function fetchFreshCode(forceFresh = false) {
@@ -308,9 +290,8 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     codeFetchAc = reqAc;
 
     loadingCode = true;
-    codeExpired = false;
     codeError = "";
-    updateCountdownAndCode();
+    updateCode();
 
     try {
       const res = await requestSyncCode(reqAc.signal, { forceFresh });
@@ -319,7 +300,6 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       pendingGroupId = res.groupId;
       expiresAt = res.expiresAt;
       loadingCode = false;
-      codeExpired = false;
       codeError = "";
       renderMode();
     } catch (err: any) {
@@ -337,7 +317,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       } else {
         codeError = rawMsg || t("sync.errFetch");
       }
-      updateCountdownAndCode();
+      updateCode();
     } finally {
       if (codeFetchAc === reqAc) {
         codeFetchAc = null;
@@ -415,7 +395,6 @@ export function openSyncModal(onClose: () => void): SyncModalController {
   codeRefreshBtn.addEventListener(
     "click",
     () => {
-      autoRenewCount = 0;
       void fetchFreshCode(true);
     },
     { signal }
@@ -458,37 +437,45 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       if (signal.aborted) return;
       if (codeError && !loadingCode) {
         void fetchFreshCode(true);
+      } else {
+        void maintainCode();
       }
       updateStatusBanner();
     },
     { signal }
   );
 
-  const countdownTimer = window.setInterval(() => {
-    if (signal.aborted || loadingCode || codeError || codeExpired || !expiresAt) {
-      return;
-    }
-    if (Date.now() >= expiresAt) {
-      clearCachedActiveSyncCode();
-      if (autoRenewCount < MAX_AUTO_RENEWALS) {
-        autoRenewCount++;
-        void fetchFreshCode(true);
+  async function maintainCode() {
+    if (signal.aborted || document.hidden || loadingCode || codeError || pairing || renewing ||
+        !code || expiresAt - Date.now() > RENEW_BEFORE_MS) return;
+    if (expiresAt <= Date.now()) return fetchFreshCode(true);
+
+    const currentCode = code;
+    const group = pendingGroupId;
+    renewing = true;
+    try {
+      const until = await renewSyncCode(group, currentCode, signal);
+      if (signal.aborted || loadingCode || currentCode !== code || group !== pendingGroupId) return;
+      if (until === null) {
+        // Another device may already have consumed this invitation.
+        await fetchFreshCode(true);
       } else {
-        codeExpired = true;
-        updateCountdownAndCode();
+        expiresAt = until;
       }
-      return;
+    } catch {
+      // Keep the still-valid code during transient network errors and retry on the next tick.
+    } finally {
+      renewing = false;
     }
-    countdownEl.textContent = t("sync.expiresIn", {
-      time: formatCountdown(expiresAt),
-    });
-  }, 1000);
+  }
+
+  const renewTimer = window.setInterval(maintainCode, 15_000);
+  document.addEventListener("visibilitychange", maintainCode, { signal });
 
   const pollTimer = window.setInterval(() => {
     if (
       signal.aborted ||
       synced ||
-      codeExpired ||
       !pendingGroupId ||
       pairing ||
       isSyncPaused() ||
@@ -515,6 +502,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     renderMode();
     if (!synced && pendingGroupId) {
       void checkPendingGroupPaired(pendingGroupId, signal);
+      void maintainCode();
     } else if (synced) {
       // Silently verify the paired device's reusable code is still active on the server
       void requestSyncCode(signal, { bypassLocalCache: true })
@@ -524,8 +512,9 @@ export function openSyncModal(onClose: () => void): SyncModalController {
             code = fresh.code;
             pendingGroupId = fresh.groupId;
             expiresAt = fresh.expiresAt;
-            updateCountdownAndCode();
+            updateCode();
           }
+          void maintainCode();
         })
         .catch(() => {});
     }

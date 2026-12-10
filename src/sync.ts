@@ -584,6 +584,23 @@ export async function requestSyncCode(
   return result;
 }
 
+export async function renewSyncCode(groupId: string, code: string, signal: AbortSignal): Promise<number | null> {
+  const { res } = await syncFetch("/api/sync/code", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ groupId, renewCode: code }),
+  }, signal);
+  if (res?.status === 410) return null;
+  if (!res?.ok) throw new Error("Sync renewal failed");
+  const data = await res.json();
+  if (!data.ok || !Number.isFinite(data.expiresAt)) throw new Error("Invalid renewal response");
+  const cached = getCachedActiveSyncCode(0);
+  if (!signal.aborted && cached?.groupId === groupId && cached.code === code) {
+    setCachedActiveSyncCode({ ...cached, expiresAt: data.expiresAt });
+  }
+  return data.expiresAt;
+}
+
 export async function checkPendingGroupPaired(
   pendingGroupId: string,
   signal?: AbortSignal
