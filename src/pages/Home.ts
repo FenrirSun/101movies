@@ -3,7 +3,7 @@ import { api } from "../api";
 import { createMediaCard } from "../components/MediaCard";
 import { getLang, getLocalizedCategories, t } from "../i18n";
 import { icons } from "../icons";
-import { MediaItem, TmdbResponse, normalizeCategoryId } from "../types";
+import { HOME_PAGE_SIZE, TMDB_PAGE_SIZE, MediaItem, TmdbResponse, normalizeCategoryId } from "../types";
 import {
   GRID_COLS_CLASS,
   applyIndicatorPosition,
@@ -29,6 +29,7 @@ export function mount(container: HTMLElement): ViewCleanup {
 
 export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): ViewCleanup {
   const rankings = mode === "rankings";
+  const pageSize = rankings ? TMDB_PAGE_SIZE : HOME_PAGE_SIZE;
   const currentYear = new Date().getFullYear();
   const savedYear = Number(safeSessionGet("rankings_year"));
   let rankingYear = Number.isInteger(savedYear) && savedYear >= 1970 && savedYear <= currentYear ? savedYear : currentYear;
@@ -321,11 +322,12 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
     prevBtn.disabled = loading || page <= 1;
     nextBtn.disabled = loading || page >= totalPages;
     pageLabel.textContent = totalPages ? [page, totalPages].join(" / ") : String(page);
-    grid.className = rankings ? "media-grid ranking-list" : cn("media-grid", "home-grid", GRID_COLS_CLASS[gridState.colsPerRow]);
-    grid.dataset.columns = String(rankings ? 1 : gridState.colsPerRow);
+    const columns = !rankings && gridState.colsPerRow >= 4 ? 6 : gridState.colsPerRow;
+    grid.className = rankings ? "media-grid ranking-list" : cn("media-grid", "home-grid", GRID_COLS_CLASS[columns]);
+    grid.dataset.columns = String(rankings ? 1 : columns);
     grid.setAttribute("aria-busy", String(loading));
     if (loading) {
-      renderSkeletonCards(grid, 20);
+      renderSkeletonCards(grid, pageSize);
       return;
     }
 
@@ -356,10 +358,10 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
       frag.appendChild(
         createMediaCard({
           item,
-          rank: (page - 1) * 20 + index + 1,
+          rank: (page - 1) * pageSize + index + 1,
           rankingRow: rankings,
-          colsPerRow: gridState.colsPerRow,
-          isPriority: index < (rankings ? 3 : gridState.colsPerRow),
+          colsPerRow: columns,
+          isPriority: index < (rankings ? 3 : columns),
           signal: gridRenderAbort!.signal,
         })
       );

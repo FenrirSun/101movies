@@ -1,3 +1,6 @@
+export const HOME_PAGE_SIZE = 24;
+export const TMDB_PAGE_SIZE = 20;
+
 export interface MediaCategoryOption {
   id: string;
   label: string;
