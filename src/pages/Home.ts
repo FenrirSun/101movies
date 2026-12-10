@@ -192,7 +192,9 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
   const grid = document.createElement("div");
   stage.appendChild(grid);
 
-  stage.classList.add("home-scroll");
+  // The navigation lives above main-stage, so scroll their common parent.
+  const scroller = container.closest<HTMLElement>(".app-shell")!;
+  scroller.classList.add("home-scroll");
   if (rankings) stage.classList.add("ranking-stage");
   root.append(topBar);
   let regionTrack: ReturnType<typeof createPillTrack>;
@@ -381,7 +383,7 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
     const moveFocus = grid.contains(document.activeElement) || rightWrap.contains(document.activeElement);
     const { browseFocus, browseTop, ...state } = window.history.state || {};
     if (browseFocus) window.history.replaceState(state, "");
-    stage.scrollTop = 0;
+    scroller.scrollTop = 0;
     renderGrid();
     try {
       let data: TmdbResponse<MediaItem>;
@@ -415,7 +417,7 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
         if ((moveFocus || browseFocus) && document.activeElement === document.body) {
           const cards = Array.from(grid.querySelectorAll<HTMLElement>("a.media-card, .empty-state button"));
           const previous = cards.find(el => el.getAttribute("href") === browseFocus);
-          if (previous) stage.scrollTop = browseTop || 0;
+          if (previous) scroller.scrollTop = browseTop || 0;
           focusBrowse(previous || cards[0] || mediaBtns.get(mediaType));
         }
       }
@@ -426,6 +428,8 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
   void loadPage(page);
   return {
     destroy() {
+      scroller.scrollTop = 0;
+      scroller.classList.remove("home-scroll");
       ac.abort();
       pending?.abort();
       gridRenderAbort?.abort();

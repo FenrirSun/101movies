@@ -5315,9 +5315,16 @@ html.ios-standalone .modal-backdrop {
   .filter-group .pill-track-inner, .filter-group .pill-track, .filter-group .pill-btn { height: 27px; }
   .filter-group .pill-arrow-btn { width: 26px; }
 }
-.browse-stage.home-scroll {
-  display: block;
+.app-shell.home-scroll {
   overflow-y: auto;
+}
+.home-scroll > .main-stage,
+.home-scroll .browse-page,
+.home-scroll .browse-stage {
+  display: block;
+  flex: none;
+  height: auto;
+  overflow: visible;
 }
 .media-grid.home-grid {
   height: auto;

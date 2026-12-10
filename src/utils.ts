@@ -915,7 +915,7 @@ export function createPillTrack(opts: {
   track.addEventListener(
     "wheel",
     (e: WheelEvent) => {
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      if (!track.closest(".home-scroll") && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         track.scrollLeft += e.deltaY;
       }
     },

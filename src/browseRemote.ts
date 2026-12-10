@@ -18,18 +18,24 @@ export function isRemoteSelect(e: KeyboardEvent) {
     || (e.keyCode === 13 && (!e.key || e.key === "Unidentified"));
 }
 
-// Scroll only the nearest track or stage, leaving the navigation and filters in place.
+// A filter can need both horizontal track scrolling and vertical page scrolling.
 export function focusBrowse(target?: HTMLElement | null) {
   if (!target) return;
   target.focus({ preventScroll: true });
-  const scroller = target.closest<HTMLElement>(".pill-track, .home-scroll");
-  if (!scroller) return;
-  const box = scroller.getBoundingClientRect();
   const rect = target.getBoundingClientRect();
-  if (scroller.classList.contains("pill-track")) {
-    if (rect.left < box.left) scroller.scrollLeft += rect.left - box.left;
-    else if (rect.right > box.right) scroller.scrollLeft += rect.right - box.right;
-  } else {
+  const track = target.closest<HTMLElement>(".pill-track");
+  if (track) {
+    const box = track.getBoundingClientRect();
+    if (rect.left < box.left) track.scrollLeft += rect.left - box.left;
+    else if (rect.right > box.right) track.scrollLeft += rect.right - box.right;
+  }
+  const scroller = target.closest<HTMLElement>(".home-scroll");
+  if (scroller) {
+    const box = scroller.getBoundingClientRect();
+    if (target.closest(".site-nav-wrap")) {
+      scroller.scrollTop = 0;
+      return;
+    }
     if (rect.top < box.top + 6) scroller.scrollTop += rect.top - box.top - 6;
     else if (rect.bottom > box.bottom - 6) scroller.scrollTop += rect.bottom - box.bottom + 6;
   }
@@ -82,7 +88,7 @@ export function handleBrowseKey(e: KeyboardEvent, active: HTMLElement | null): b
     return true;
   }
   // Search and saved collections use the existing spatial navigation below the header.
-  if (!first(".home-scroll")) return false;
+  if (!page.closest(".home-scroll")) return false;
   const region = first(".filter-region .pill-btn.is-active");
   const year = first(".filter-year .pill-btn.is-active");
   const card = first(".media-grid a.media-card, .empty-state button");
@@ -104,7 +110,7 @@ export function handleBrowseKey(e: KeyboardEvent, active: HTMLElement | null): b
     else focusBrowse(dir === "up" ? region : card);
     return true;
   }
-  if (!active.closest(".home-scroll")) return false;
+  if (!active.closest(".browse-stage")) return false;
   const grid = first(".media-grid")!;
   const cards = Array.from(grid.querySelectorAll<HTMLElement>("a.media-card"));
   const index = cards.indexOf(active);
