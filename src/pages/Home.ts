@@ -152,7 +152,7 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
       remember(`home_${mediaType}_category`, id);
       if (shortcut) {
         region = regionShortcut;
-        regionSelect.value = region;
+        regionTrack.setActive(region, true);
         remember("home_region", region);
       }
       filterTrack.setActive(id, true);
@@ -194,14 +194,12 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
   stage.classList.add("home-scroll");
   if (rankings) stage.classList.add("ranking-stage");
   root.append(topBar);
-  let regionSelect: HTMLSelectElement;
+  let regionTrack: ReturnType<typeof createPillTrack>;
   let yearRange = safeSessionGet("home_year") || "";
   if (!rankings) {
-    const regionBar = document.createElement("label");
-    regionBar.textContent = getLang() === "zh" ? "国家/地区" : "Country / region";
-    regionSelect = document.createElement("select");
+    const zh = getLang() === "zh";
     const regions = [
-      ["", "全部", "All"], ["CN|HK|TW", "大陆及港台", "Mainland, HK & Taiwan"],
+      ["", "全部", "All"], ["CN|HK|TW", "大陆及港台", "CN / HK / TW"],
       ["CN", "中国大陆", "Mainland China"], ["HK", "中国香港", "Hong Kong"],
       ["TW", "中国台湾", "Taiwan"], ["US", "美国", "United States"], ["JP", "日本", "Japan"],
       ["KR", "韩国", "South Korea"], ["GB", "英国", "United Kingdom"], ["FR", "法国", "France"],
@@ -209,43 +207,58 @@ export function mountBrowse(container: HTMLElement, mode: "home" | "rankings"): 
       ["CA", "加拿大", "Canada"], ["AU", "澳大利亚", "Australia"], ["IT", "意大利", "Italy"],
       ["ES", "西班牙", "Spain"],
     ];
-    for (const [code, zh, en] of regions) {
-      regionSelect.add(new Option(getLang() === "zh" ? zh : en, code));
-    }
-    regionSelect.value = region;
-    regionSelect.addEventListener("change", () => {
-      region = regionSelect.value;
-      remember("home_region", region);
-      void loadPage(1);
-    }, { signal });
-    regionBar.append(regionSelect);
-    const yearBar = document.createElement("label");
-    yearBar.textContent = getLang() === "zh" ? "年份" : "Year";
-    const yearSelect = document.createElement("select");
-    yearSelect.add(new Option(getLang() === "zh" ? "全部" : "All", ""));
+    const years = [{ id: "", label: zh ? "全部" : "All" }];
     for (let year = currentYear; year >= 2016; year--) {
-      yearSelect.add(new Option(String(year), String(year)));
+      years.push({ id: String(year), label: String(year) });
     }
     for (let end = 2015; end >= 1900; end -= 5) {
       const range = (end - 4) + "-" + end;
-      yearSelect.add(new Option(range, range));
+      years.push({ id: range, label: range });
       if (Number(yearRange) >= end - 4 && Number(yearRange) <= end) {
         yearRange = range;
         page = 1;
         remember("home_year", range);
       }
     }
-    yearSelect.value = yearRange;
-    if (yearSelect.selectedIndex === -1) yearSelect.value = yearRange = "";
-    yearSelect.addEventListener("change", () => {
-      yearRange = yearSelect.value;
-      remember("home_year", yearRange);
-      void loadPage(1);
-    }, { signal });
-    yearBar.append(yearSelect);
+    if (!years.some(item => item.id === yearRange)) yearRange = "";
+    if (!regions.some(([id]) => id === region)) region = "";
     const filters = document.createElement("div");
-    filters.className = "home-region";
-    filters.append(regionBar, yearBar);
+    filters.className = "home-filters";
+    function addFilter(kind: "region" | "year", label: string, items: { id: string; label: string }[]) {
+      const isYear = kind === "year";
+      const group = document.createElement("div");
+      group.className = "filter-group filter-" + kind;
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", label);
+      const name = document.createElement("span");
+      name.textContent = label;
+      const track = createPillTrack({
+        items,
+        activeId: isYear ? yearRange : region,
+        pillWidth: isYear ? 88 : zh ? 80 : 122,
+        fitWholePills: true,
+        minPillWidth: isYear ? 74 : zh ? 72 : 106,
+        trackClass: "filter-track",
+        tabularNums: isYear,
+        leftAriaLabel: isYear ? t("common.scrollYearsNew") : zh ? "向左滚动地区" : "Scroll regions left",
+        rightAriaLabel: isYear ? t("common.scrollYearsOld") : zh ? "向右滚动地区" : "Scroll regions right",
+        signal,
+        onSelect(id) {
+          if (id === (isYear ? yearRange : region) && !hasError) return;
+          if (isYear) yearRange = id;
+          else region = id;
+          remember("home_" + kind, id);
+          track.setActive(id, true);
+          void loadPage(1);
+        },
+      });
+      group.append(name, track.root);
+      filters.appendChild(group);
+      return track;
+    }
+    regionTrack = addFilter("region", zh ? "地区" : "Region",
+      regions.map(([id, cn, en]) => ({ id, label: zh ? cn : en })));
+    addFilter("year", zh ? "年份" : "Year", years);
     root.append(filters);
   }
   root.append(stage);

@@ -5272,40 +5272,48 @@ html.ios-standalone .modal-backdrop {
   }
 }
 
-.home-region {
+/* One secondary toolbar on TV, two compact tracks on narrow screens. */
+.home-filters {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
+  margin: 12px 32px 0;
+  padding: 5px 0;
+  background: #111;
+  border-radius: 12px;
+}
+.filter-group {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 10px 16px 0;
-  font-size: 0.9rem;
+  flex: 1 1 0%;
+  min-width: 0;
+  padding: 0 8px 0 16px;
 }
-.home-region label { display: flex; align-items: center; }
-.home-region select {
-  margin-left: 6px;
-  max-width: 40vw;
-  color: inherit;
-  background: #191919;
-  border: 1px solid #555;
-  border-radius: 8px;
-  padding: 6px 10px;
+.filter-group + .filter-group { border-left: 1px solid #333; }
+.filter-group > span { flex: none; font-size: 13px; color: #afb1b7; margin-right: 6px; }
+.filter-group .pill-switcher, .filter-track {
+  flex: 1 1 0%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
 }
-@media (min-width: 640px) {
-  .home-region { margin: 12px 24px 0; }
-}
-@media (min-width: 768px) {
-  .home-region { margin-left: 32px; margin-right: 32px; }
+.filter-group .pill-switcher, .filter-group .pill-track, .filter-group .pill-track-inner,
+.filter-group .pill-btn, .filter-group .pill-arrow-btn { height: 30px; }
+.filter-group .pill-arrow-btn { width: 30px; }
+.filter-group .pill-arrow-icon { width: 16px; height: 16px; }
+.filter-group .pill-btn { font-size: 13px; letter-spacing: 0; }
+.filter-group .pill-btn .pill-btn-label { transform: none; }
+.filter-group .pill-indicator { background: #d7d9df; }
+@media (max-width: 899px) {
+  .home-filters { flex-direction: column; margin: 8px 24px 0; padding: 3px 0; }
+  .filter-group { flex: none; padding: 0 4px 0 10px; }
+  .filter-group + .filter-group { border-left: none; margin-top: 2px; }
 }
 @media (max-width: 639px) {
-  .home-region { flex-wrap: nowrap; font-size: 12px; gap: 8px; }
-  .home-region label { min-width: 0; white-space: nowrap; }
-  .home-region label:first-child { flex: 1 1 auto; }
-  .home-region label:last-child { flex: none; }
-  .home-region select { min-width: 0; margin-left: 4px; font-size: 12px; padding: 6px 4px; }
-  .home-region label:first-child select { flex: 1; max-width: 155px; }
-  .home-region label:last-child select { width: 96px; }
-  html[lang="en"] .home-region label { flex: 1; flex-direction: column; align-items: stretch; }
-  html[lang="en"] .home-region select { margin: 4px 0 0; max-width: 100%; width: 100%; }
+  .home-filters { margin: 6px 16px 0; }
+  .filter-group > span, .filter-group .pill-btn { font-size: 11px; }
+  .filter-group .pill-track-inner, .filter-group .pill-track, .filter-group .pill-btn { height: 27px; }
+  .filter-group .pill-arrow-btn { width: 26px; }
 }
 .browse-stage.home-scroll {
   display: block;
@@ -5483,7 +5491,6 @@ html.ios-standalone .modal-backdrop {
 .remote-nav .site-nav-wrap a:focus,
 .remote-nav .site-nav-wrap button:focus,
 .remote-nav .browse-page button:focus,
-.remote-nav .home-region select:focus,
 .remote-nav .search-input:focus {
   outline: 3px solid #ffbf4b !important;
   outline-offset: -3px;
@@ -5495,33 +5502,3 @@ html.ios-standalone .modal-backdrop {
 }
 .ranking-list .media-card:focus .media-card-poster { box-shadow: none; border-color: transparent; }
 .ranking-list .ranking-row > * + * { margin-top: 0; }
-.remote-picker {
-  position: fixed;
-  z-index: 100;
-  inset: 0;
-  top: 0; bottom: 0; left: 0; right: 0;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  background: rgba(0, 0, 0, .72);
-}
-.remote-options {
-  width: 330px;
-  max-width: 90%;
-  max-height: 75vh;
-  overflow-y: auto;
-  padding: 10px;
-  border-radius: 16px;
-  border: 1px solid #444;
-  background: #181818;
-}
-.remote-options button {
-  display: block;
-  width: 100%;
-  color: white;
-  border-radius: 10px;
-  padding: 12px;
-  font-size: 20px;
-}
-.remote-options button[aria-pressed="true"] { color: #ffce75; }
-.remote-options button:focus { background: #343434; }

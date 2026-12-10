@@ -728,6 +728,7 @@ export function createPillTrack(opts: {
   rightAriaLabel: string;
   tabularNums?: boolean;
   fitWholePills?: boolean;
+  minPillWidth?: number;
   onSelect: (id: string) => void;
   signal: AbortSignal;
 }): PillTrackController {
@@ -822,7 +823,10 @@ export function createPillTrack(opts: {
   const centerTrack = (smooth: boolean) => {
     if (opts.items.length === 0) return;
     if (opts.fitWholePills && track.clientWidth > 0) {
-      const count = Math.max(1, Math.round((track.clientWidth + pillGap) / (opts.pillWidth + pillGap)));
+      const available = track.clientWidth + pillGap;
+      const ideal = Math.round(available / (opts.pillWidth + pillGap));
+      const limit = opts.minPillWidth ? Math.floor(available / (opts.minPillWidth + pillGap)) : ideal;
+      const count = Math.max(1, Math.min(ideal, limit));
       const fitted = Math.floor((track.clientWidth + pillGap) / count) - pillGap;
       if (fitted !== pillWidth) {
         pillWidth = fitted;
@@ -842,7 +846,7 @@ export function createPillTrack(opts: {
     const stride = pillWidth + pillGap;
     const visiblePills = Math.max(1, Math.round(track.clientWidth / stride));
 
-    if (visiblePills <= 1) {
+    if (visiblePills <= 1 && !opts.minPillWidth) {
       const nextIndex = Math.max(
         0,
         Math.min(opts.items.length - 1, getActiveIndex() + direction)
